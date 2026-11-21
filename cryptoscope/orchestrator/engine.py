@@ -19,6 +19,7 @@ from cryptoscope.orchestrator.bots import (
     NotifierBot,
     LabSignalBot,
 )
+from cryptoscope.orchestrator.bots.command_bot import CommandBot
 from cryptoscope.telegram.gateway import TelegramGateway
 from cryptoscope.execution.protections import ProtectionManager
 from cryptoscope.security.config import validate_startup
@@ -82,6 +83,13 @@ class OrchestratorEngine:
             fx_service=FxRateService(),
         )
 
+        # Operator commands from the dashboard (admin + password): manual trades, close, edit, pause, coins
+        from cryptoscope.orchestrator.commands import CommandQueue
+        self.command_bot = CommandBot(self.bus, data_bot=self.data_bot, strategy_bot=self.strategy_bot,
+                                      execution_bot=self.execution_bot, risk_bot=self.risk_bot,
+                                      queue=CommandQueue(self.work_dir / "fleet_commands.db"),
+                                      control_file=self.work_dir / "fleet_control.json")
+
         # Register bots with supervisor watchdog
         for bot in [
             self.data_bot,
@@ -94,6 +102,7 @@ class OrchestratorEngine:
             self.execution_bot,
             self.journal_bot,
             self.notifier_bot,
+            self.command_bot,
         ]:
             self.supervisor.register_bot(bot)
 

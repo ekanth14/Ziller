@@ -200,6 +200,8 @@ class DebateBot(BaseBot):
 
     async def _deliberate_intent(self, intent: TradeIntent) -> None:
         """Run risk pre-checks before LLM debate on TradeIntent."""
+        if (intent.metadata or {}).get("manual"):
+            return          # operator order: CommandBot supplies the verdict; RiskBot still applies hard limits
         passed, reasons = self._check_risk_pre_conditions(intent)
         if not passed:
             self.debates_evaluated_count += 1

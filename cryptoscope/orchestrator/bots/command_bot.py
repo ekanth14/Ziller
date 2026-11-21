@@ -1,0 +1,198 @@
+"""CommandBot: executes admin commands from the dashboard inside the running fleet.
+
+Commands arrive through CommandQueue (written by the dashboard only after admin session + CSRF +
+password re-entry). Every command is audited in the queue table with its outcome.
+
+- MANUAL_BUY {symbol, usd, stop_pct, target_pct}: a manual long. It skips the LLM debate (the operator
+  decided) but still goes through RiskBot's hard limits (halt, daily loss, drawdown, max positions, one
+  position per coin, exposure caps, entry cap) and the normal execution path with stop and target.
+- CLOSE {symbol}: close the position at market now.
+- MODIFY {symbol, stop, target}: move a PAPER position's stop / target (TESTNET stops live on the exchange).
+- PAUSE / RESUME: stop / restart NEW bot entries; exits keep running.
+- ADD_SYMBOLS / REMOVE_SYMBOLS {symbols}: change the coins the fleet watches and trades, live.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from cryptoscope.orchestrator.base_bot import BaseBot
+from cryptoscope.orchestrator.commands import CommandQueue
+from cryptoscope.orchestrator.event_bus import EventBus
+from cryptoscope.orchestrator.events import BaseEvent, DebateResult, Fill, RiskDecision, TradeIntent
+
+logger = logging.getLogger(__name__)
+CONTROL_FILE = Path(__file__).resolve().parents[3] / "work" / "runtime" / "fleet_control.json"
+
+
+class CommandBot(BaseBot):
+    def __init__(self, bus: EventBus, *, data_bot, strategy_bot, execution_bot, risk_bot,
+                 queue: Optional[CommandQueue] = None, control_file: Path = CONTROL_FILE,
+                 poll_seconds: float = 1.0, name: str = "command_bot"):
+        super().__init__(name, bus)
+        self.data_bot, self.strategy_bot = data_bot, strategy_bot
+        self.execution_bot, self.risk_bot = execution_bot, risk_bot
+        self.queue = queue or CommandQueue()
+        self.control_file = Path(control_file)
+        self.poll_seconds = poll_seconds
+        self.awaiting: Dict[str, tuple] = {}            # intent_id -> (command id, submitted_at)
+        self.handled = 0
+        self.subscribe(RiskDecision)
+        self.subscribe(Fill)
+
+    # ------------------------------------------------------------------ loop
+    async def run(self) -> None:
+        self._write_control()
+        while self._running:
+            self._last_heartbeat = time.time()
+            try:
+                for cmd in await asyncio.to_thread(self.queue.pending):
+                    await self.handle(cmd)
+                self._expire_waiting()
+            except Exception as exc:
+                logger.error("[%s] command loop error: %s", self.name, exc)
+            await asyncio.sleep(self.poll_seconds)
+
+    async def on_event(self, event: BaseEvent) -> None:
+        if isinstance(event, RiskDecision) and event.intent_id in self.awaiting:
+            if event.decision != "APPROVED":
+                cid, _ = self.awaiting.pop(event.intent_id)
+                reasons = "; ".join(event.veto_reasons) if isinstance(event.veto_reasons, list) else str(event.veto_reasons)
+                self.queue.mark(cid, "FAILED", f"Risk limits refused the order: {reasons}")
+        elif isinstance(event, Fill):
+            iid = (event.client_order_id or "").removeprefix("cli_")
+            if iid in self.awaiting and event.side == "BUY":
+                cid, _ = self.awaiting.pop(iid)
+                self.queue.mark(cid, "DONE", f"Bought {event.quantity:.8g} {event.symbol} @ {event.executed_price:.8g} ({event.mode})")
+
+    def _expire_waiting(self, timeout: float = 45.0) -> None:
+        now = time.time()
+        for iid, (cid, at) in list(self.awaiting.items()):
+            if now - at > timeout:
+                self.awaiting.pop(iid)
+                self.queue.mark(cid, "FAILED", "Approved by risk but not filled (spread above the limit, position "
+                                               "already open, or halted) - see the fleet log")
+
+    # ------------------------------------------------------------------ commands
+    async def handle(self, cmd: Dict[str, Any]) -> None:
+        kind, p, cid = cmd["kind"], cmd["payload"], cmd["id"]
+        if not self.queue.claim(cid):                    # already being executed (or finished): never run twice
+            return
+        self.handled += 1
+        try:
+            msg = await getattr(self, "_" + kind.lower())(p, cmd)
+            if msg is not None:                           # None = result arrives later (manual buy)
+                self.queue.mark(cid, "DONE", msg)
+        except CommandError as err:
+            self.queue.mark(cid, "FAILED", str(err))
+        except Exception as exc:
+            logger.exception("[%s] command %s failed", self.name, kind)
+            self.queue.mark(cid, "FAILED", f"{type(exc).__name__}: {exc}")
+        logger.info("[%s] %s by %s: %s", self.name, kind, cmd.get("actor"), self.queue.get(cid)["status"])
+        self._write_control()
+
+    def _price(self, symbol: str) -> float:
+        upd = self.data_bot.latest_updates.get(symbol)
+        if upd and upd.price > 0:
+            return float(upd.price)
+        from cryptoscope.execution.fill_model import BookSource
+        q = BookSource().quote(symbol)
+        if not q:
+            raise CommandError(f"No live price for {symbol}")
+        return (q[0] + q[1]) / 2
+
+    async def _manual_buy(self, p, cmd):
+        sym, usd = str(p["symbol"]).upper(), float(p["usd"])
+        stop_pct, target_pct = float(p["stop_pct"]), float(p["target_pct"])
+        if usd <= 0 or not 0.005 <= stop_pct <= 0.2 or not 0.002 <= target_pct <= 1.0:
+            raise CommandError("Invalid size, stop or target")
+        if sym not in self.data_bot.symbols:             # watch it so its stop / target are enforced
+            self.data_bot.symbols.append(sym)
+        price = await asyncio.to_thread(self._price, sym)
+        intent = TradeIntent(strategy_id="manual", symbol=sym, direction="BUY", entry_price=price,
+                             stop_loss=float(f"{price * (1 - stop_pct):.8g}"),
+                             take_profit=float(f"{price * (1 + target_pct):.8g}"), horizon_bars=0,
+                             reasons=[f"Manual order by {cmd.get('actor')}"],
+                             metadata={"manual": True, "manual_size_usd": usd, "features": {}})
+        # The same pre-trade checks the DebateBot runs for bot trades (daily-loss breaker, drawdown, protections,
+        # max positions, one per coin, entry cap, stop distance); manual orders bypass only the LLM debate.
+        ok, reasons = self.risk_bot.check_pre_trade_risk(intent)
+        if not ok:
+            raise CommandError("Risk limits refused the order: " + "; ".join(reasons))
+        self.awaiting[intent.intent_id] = (cmd["id"], time.time())
+        await self.emit(intent)                          # cached by risk + execution, journalled
+        await self.emit(DebateResult(intent_id=intent.intent_id, symbol=sym, verdict="APPROVE", conviction_score=10.0,
+                                     bull_thesis="Manual operator order", bear_thesis="",
+                                     risk_summary="MANUAL: LLM debate skipped by the operator", fallback_used=False))
+        return None
+
+    async def _close(self, p, cmd):
+        sym = str(p["symbol"]).upper()
+        if sym not in self.execution_bot.active_positions:
+            raise CommandError(f"No open position in {sym}")
+        price = await asyncio.to_thread(self._price, sym)
+        closed = await self.execution_bot.close_position_now(sym, price, "MANUAL_CLOSE")
+        if not closed:
+            raise CommandError(f"Could not close {sym} (see the fleet log)")
+        return f"Closed {sym} at market"
+
+    async def _modify(self, p, cmd):
+        sym = str(p["symbol"]).upper()
+        pos = self.execution_bot.active_positions.get(sym)
+        if not pos:
+            raise CommandError(f"No open position in {sym}")
+        if self.execution_bot.mode != "PAPER":
+            raise CommandError("Editing stop / target is PAPER-only: TESTNET stops are exchange orders")
+        stop, target = float(p["stop"]), float(p["target"])
+        price = await asyncio.to_thread(self._price, sym)
+        if not 0 < stop < price < target:
+            raise CommandError(f"Need stop < current price ({price:.8g}) < target")
+        pos["stop_price"], pos["target_price"] = stop, target
+        self.execution_bot._save_position_db(pos)
+        return f"{sym}: stop {stop:.8g}, target {target:.8g}"
+
+    async def _pause(self, p, cmd):
+        self.strategy_bot.pause(f"Paused by {cmd.get('actor')}")
+        return "New bot entries paused (open positions still managed)"
+
+    async def _resume(self, p, cmd):
+        self.strategy_bot.resume()
+        return "Bot entries resumed"
+
+    async def _add_symbols(self, p, cmd):
+        added = [s for s in p["symbols"] if s not in self.data_bot.symbols]
+        self.data_bot.symbols.extend(added)
+        return f"Now trading {len(self.data_bot.symbols)} coins" + (f" (+{', '.join(added)})" if added else "")
+
+    async def _remove_symbols(self, p, cmd):
+        held = [s for s in p["symbols"] if s in self.execution_bot.active_positions]
+        for s in p["symbols"]:
+            if s in self.data_bot.symbols and s not in held:
+                self.data_bot.symbols.remove(s)
+        return (f"Now trading {len(self.data_bot.symbols)} coins" +
+                (f"; kept {', '.join(held)} until its open position closes" if held else ""))
+
+    # ------------------------------------------------------------------ state for the dashboard
+    def _write_control(self) -> None:
+        state = {"paused": bool(self.strategy_bot.is_paused), "pause_reason": getattr(self.strategy_bot, "pause_reason", ""),
+                 "symbols": list(self.data_bot.symbols), "mode": self.execution_bot.mode, "updated_at": time.time(),
+                 "pid": os.getpid()}
+        try:
+            self.control_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.control_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(state), encoding="utf-8")
+            os.replace(tmp, self.control_file)
+        except OSError:
+            pass
+
+    def get_health_details(self) -> Dict[str, Any]:
+        return {"handled": self.handled, "awaiting": len(self.awaiting)}
+
+
+class CommandError(Exception):
+    """A command that was understood but cannot be carried out (message shown to the operator)."""

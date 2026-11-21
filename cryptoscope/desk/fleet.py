@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -48,12 +49,13 @@ class FleetManager:
         if mode not in ALLOWED_MODES:
             raise ValueError("Fleet can only be started in PAPER or TESTNET from the dashboard")
         symbols, dropped = filter_symbols(symbols)
-        symbols = symbols[:10]
+        from cryptoscope.desk.fleet_coins import max_fleet_symbols
+        symbols = symbols[:max_fleet_symbols()]
         if not symbols:
             raise ValueError(f"No tradable symbols: {', '.join(dropped)} excluded from autotrading" if dropped
-                             else "Provide 1-10 valid symbols")
+                             else "Provide valid USDT symbols")
         if not all(SYMBOL_RE.match(s) for s in symbols):
-            raise ValueError("Provide 1-10 valid symbols")
+            raise ValueError("Provide valid USDT symbols")
         with self._lock:
             if self._proc and self._proc.poll() is None:
                 raise RuntimeError("Fleet is already running; stop it first")
@@ -131,6 +133,12 @@ class FleetManager:
         with self._lock:
             return bool(self._proc and self._proc.poll() is None)
 
+    def _control(self) -> Optional[Dict[str, Any]]:
+        try:
+            return json.loads((self.root / "work" / "runtime" / "fleet_control.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
     def status(self) -> Dict[str, Any]:
         with self._lock:
             proc, meta = self._proc, dict(self._meta)
@@ -140,5 +148,9 @@ class FleetManager:
             out["exit_code"] = proc.returncode
         if running:
             out["uptime_s"] = round(time.time() - meta["started_at"])
+            ctl = self._control()
+            if ctl and ctl.get("pid") == proc.pid:          # live state written by the fleet's CommandBot
+                out["symbols"] = ctl.get("symbols", out.get("symbols"))
+                out["paused"], out["pause_reason"] = bool(ctl.get("paused")), ctl.get("pause_reason", "")
         out["log_tail"] = self.tail()
         return out

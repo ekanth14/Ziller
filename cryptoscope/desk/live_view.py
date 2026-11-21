@@ -211,6 +211,7 @@ def build_live(runtime_dir: Path, fleet_status: Dict[str, Any], prices: PriceCac
         coins.append(row)
     coins.sort(key=lambda r: (r.get("position") is None, -(r.get("invested") or 0), r["symbol"]))
     return {"status": "OK", "generated_at": now, "running": running, "mode": fleet_status.get("mode"),
+            "paused": bool(fleet_status.get("paused")), "pause_reason": fleet_status.get("pause_reason") or "",
             "started_at": fleet_status.get("started_at"), "symbols": symbols, "coins": coins,
             "totals": {**tot, "net": tot["upnl"] + tot["realized"], "in_position": sum(1 for c in coins if c.get("position")),
                        "coins": len(coins)},

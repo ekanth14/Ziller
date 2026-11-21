@@ -712,3 +712,23 @@ The model has two states and is fitted on past bars only.
 * **Mean-variance, Black-Litterman and the optimizer:** grid-search optimisation conflicts with the Deflated Sharpe / PBO gate.
 * **Market-impact slippage (Almgren 2005):** calibrated for equities, and negligible at this trade size.
 * **Sector exposure:** Lean's version needs equity fundamentals.
+
+---
+
+## 18. Manual trading and admin controls (2026-11-22) — Live page
+
+**How a command flows:**
+1. The dashboard checks the admin session, its CSRF token and the **re-entered password** for every action. Wrong passwords count toward the login lockout.
+2. It writes the command to `work/runtime/fleet_commands.db` (`cryptoscope/orchestrator/commands.py`). That table is also the audit log: who, what, when and the outcome.
+3. The fleet's `CommandBot` claims the command (PENDING → RUNNING, so it is never executed twice) and runs it.
+4. Commands that wait more than 120 s expire, so a stale click never fires.
+
+| Action | Rules |
+|---|---|
+| Manual buy (coin, USDT amount, stop %, target %) | Runs the same pre-trade risk checks as bot trades: halt, daily-loss breaker, drawdown, protections, max positions, one position per coin, entry cap and stop distance. Exposure caps then apply to the operator's size. Skips only the LLM debate and the optional market filters. No time stop. A new coin is added to the watched list so its stop and target are enforced. |
+| Close position | Sold at market now (PAPER fill model, or a confirmed TESTNET close). Allowed even while halted. |
+| Edit stop / target | PAPER only, since TESTNET stops are exchange orders. Requires stop < current price < target. |
+| Pause / resume bot entries | `StrategyBot.pause()`: no new bot positions. Open positions keep their stop, target and time limit. |
+| Coins | `work/runtime/fleet_coins.json`: pinned coins (always traded, operator exclusions still apply) plus N scanner picks, up to `ZILLERS_MAX_FLEET_SYMBOLS` (25). New coins join the running fleet live (`ADD_SYMBOLS`). The autopilot merges them on every rotation. |
+
+The fleet reports its live coins and pause state through `work/runtime/fleet_control.json`, which the dashboard reads only when the pid matches.

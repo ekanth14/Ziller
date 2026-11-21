@@ -470,8 +470,13 @@ class Autopilot:
                     self.last = {**self.last, "error": type(exc).__name__, "at": time.time()}
 
     def _cycle(self, actor: str, first: bool = False) -> Dict[str, Any]:
+        from cryptoscope.desk import fleet_coins
+        from cryptoscope.trading_universe import filter_symbols
+        coins = fleet_coins.load()
+        self.scanner.top_n = max(coins["scanner_picks"], 1)
         scan = self.scanner.scan(self.mode, force=True)
-        top = scan["top"]
+        pinned, _ = filter_symbols(coins["pinned"])            # operator exclusions still apply
+        top = fleet_coins.merge(pinned, scan["top"], coins["scanner_picks"])
         status = self.fleet.status()
         current = status.get("symbols") if status.get("running") else None
         action = "kept"

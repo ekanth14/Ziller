@@ -447,7 +447,9 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                 "created_at": time.time(),
                 'mode':self.mode,
                 # insight period: close at market if neither target nor stop is hit within the horizon
-                "expires_at": time.time() + max(1, int(getattr(intent, "horizon_bars", 16) or 16)) * 900,
+                # horizon_bars <= 0 (manual orders) means no time limit
+                "expires_at": (time.time() + int(intent.horizon_bars) * 900)
+                if isinstance(getattr(intent, "horizon_bars", 16), (int, float)) and intent.horizon_bars > 0 else None,
                 "peak": executed_price,
             }
             if self.mode=='TESTNET':pos_data.update(testnet_position)
@@ -500,7 +502,12 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         exit_price = curr_price
         now = time.time()
 
-        if side == "BUY" and self.fill_realism and self.mode == "PAPER":
+        force = pos.get("force_exit")
+        if force:                                       # operator close: at market now
+            exit_triggered, exit_reason = True, force
+            if self.fill_realism and self.mode == "PAPER":
+                exit_price = curr_price * (1 - self.fill_cfg["slippage"])
+        elif side == "BUY" and self.fill_realism and self.mode == "PAPER":
             from cryptoscope.execution.fill_model import long_exit, trail_stop
             pos["peak"] = max(float(pos.get("peak") or entry), curr_price)
             new_stop = trail_stop(stop, pos["peak"], self.fill_cfg["trailing_pct"])
@@ -561,6 +568,19 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
             self._remove_position_db(sym)
             logger.info("[%s] Position %s CLOSED via %s @ %.4f (PnL: $%.2f, %.2f%%)", self.name, sym, exit_reason, exit_price, pnl_usd, pnl_pct)
             await self.emit(closed)
+
+    async def close_position_now(self, symbol: str, price: float, reason: str = "MANUAL_CLOSE") -> bool:
+        """Operator close at market (PAPER fill / TESTNET confirmed close). True once the position is gone."""
+        pos = self.active_positions.get(symbol)
+        if not pos:
+            return False
+        pos["force_exit"] = reason
+        try:
+            await self._check_position_exits(MarketUpdate(symbol=symbol, price=float(price)))
+        finally:
+            if symbol in self.active_positions:
+                self.active_positions[symbol].pop("force_exit", None)
+        return symbol not in self.active_positions
 
     async def emergency_protect_positions(self, reason: str) -> None:
         """Trigger emergency position protection when supervisor heartbeat is lost."""

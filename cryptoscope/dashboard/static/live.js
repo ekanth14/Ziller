@@ -12,6 +12,7 @@ const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const IV_SEC = {'1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400};
 const S = {tz: store('desk.tz', 'IST'), ccy: store('desk.ccy', 'INR'), tileIv: store('live.iv', '15m'), fx: null,
            data: null, tiles: new Map(), open: null, big: null, bigIv: store('live.bigiv', '5m'), es: null, lastMsg: 0};
+window.__live = S;   // read by live-admin.js
 
 const inr = () => S.ccy === 'INR' && S.fx;
 const k = () => inr() ? S.fx.rate : 1;
@@ -306,6 +307,7 @@ function connect() {
     S.lastMsg = Date.now();
     $('live-dot').className = 'dot'; $('live-label').textContent = 'LIVE';
     renderTotals(); renderGrid(); renderOpen();
+    document.dispatchEvent(new CustomEvent('live:data'));
   };
   S.es.onerror = () => { $('live-dot').className = 'dot off'; $('live-label').textContent = 'RECONNECTING'; };
 }

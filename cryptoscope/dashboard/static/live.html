@@ -63,6 +63,22 @@
   .bar .tgt{position:absolute;right:0;top:0;bottom:0;width:50%;background:linear-gradient(270deg,rgba(46,230,166,.35),transparent)}
   .ovt{grid-column:1/-1;max-height:30vh;overflow:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .note{color:var(--muted);font-size:11px}
+  .ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .ctl .ctl-r{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .chip-s{font:700 10.5px var(--mono);letter-spacing:.06em;padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .chip-s.on{color:var(--amber);border-color:rgba(255,197,107,.5)}
+  .btn.danger{color:var(--red);border-color:rgba(255,93,125,.45)}
+  .ctl-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .ctl-grid label{margin:6px 0;color:var(--muted);font-size:11px}
+  .ctl-grid input{width:100%;background:var(--panel2);color:var(--txt);border:1px solid var(--line);padding:6px 8px;border-radius:var(--radius-sm);font:12px var(--mono)}
+  .row2{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+  .chips-w{display:flex;flex-wrap:wrap;gap:6px;min-height:28px;margin:8px 0}
+  .chips-w button{font:700 11px var(--mono);background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:999px;padding:3px 10px;cursor:pointer}
+  dialog{max-width:min(460px,calc(100vw - 32px))}
+  dialog h3{margin:0 0 6px}
+  .toast{position:fixed;right:16px;bottom:56px;z-index:60;max-width:min(420px,calc(100vw - 32px));padding:10px 14px;border-radius:var(--radius-sm);
+         background:var(--bg2);border:1px solid var(--line);box-shadow:var(--shadow);font-size:12px;display:none}
+  .toast.show{display:block}.toast.ok{border-color:rgba(46,230,166,.5)}.toast.bad{border-color:rgba(255,93,125,.5)}
   @media (max-width:640px){.tf{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:6px}.live{padding:10px}}
   @media (max-width:900px){
     .ovb{grid-template-columns:1fr;grid-template-rows:auto 46vh auto auto;overflow:auto}
@@ -87,6 +103,14 @@
 </header>
 <main class="live">
   <section class="ktot" id="totals" aria-label="Fleet totals"></section>
+  <section class="ctl" aria-label="Trading controls">
+    <button class="btn primary" id="btn-manual">+ MANUAL TRADE</button>
+    <button class="btn" id="btn-coins">COINS</button>
+    <button class="btn" id="btn-pause">PAUSE BOT ENTRIES</button>
+    <span id="bot-state" class="chip-s"></span>
+    <span class="ctl-r"><span id="who" class="muted"></span> <button class="btn" id="btn-signin">SIGN IN</button></span>
+  </section>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <section id="grid" aria-label="Coins the bot is trading"></section>
 </main>
 
@@ -102,6 +126,14 @@
       <div class="card"><h4>POSITION &amp; P&amp;L</h4><div class="kv2" id="ov-pos"></div></div>
       <div class="card"><h4>THIS COIN · ALL TIME</h4><div class="kv2" id="ov-hist"></div></div>
       <div class="card"><h4>LAST BOT DECISIONS</h4><div class="kv2" id="ov-dec"></div></div>
+      <div class="card" id="ov-ctl"><h4>ADMIN CONTROLS <em class="muted">password required</em></h4>
+        <div class="ctl-grid">
+          <label>Stop <input id="ed-stop" type="number" step="any" inputmode="decimal"></label>
+          <label>Target <input id="ed-target" type="number" step="any" inputmode="decimal"></label>
+        </div>
+        <div class="row2"><button class="btn" id="btn-edit">SAVE STOP / TARGET</button><button class="btn danger" id="btn-close">CLOSE POSITION</button></div>
+        <p class="note" id="ctl-note"></p>
+      </div>
     </div>
     <div class="ovt">
       <div class="card"><h4>FILLS</h4><div class="tbl-wrap"><table class="tbl" id="ov-fills"></table></div></div>
@@ -110,8 +142,53 @@
   </div>
 </div>
 
+<dialog id="dlg-login"><form method="dialog" id="f-login">
+  <h3>Sign in (admin)</h3>
+  <label>Email <input type="email" id="li-email" autocomplete="username" required></label>
+  <label>Password <input type="password" id="li-pass" autocomplete="current-password" required></label>
+  <p class="err" id="li-err"></p>
+  <div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Sign in</button></div>
+</form></dialog>
+
+<dialog id="dlg-manual"><form method="dialog" id="f-manual">
+  <h3>Manual trade <em class="muted">(<span id="mt-mode">PAPER</span>, long only)</em></h3>
+  <label>Coin <input id="mt-sym" list="mt-syms" placeholder="e.g. XRPUSDT" autocomplete="off" required><datalist id="mt-syms"></datalist></label>
+  <label>Amount (USDT) <input id="mt-usd" type="number" min="5" max="100000" step="any" value="100" required></label>
+  <div class="ctl-grid">
+    <label>Stop-loss % <input id="mt-stop" type="number" min="0.5" max="20" step="0.1" value="1" required></label>
+    <label>Take-profit % <input id="mt-target" type="number" min="0.2" max="100" step="0.1" value="2" required></label>
+  </div>
+  <p class="note">Skips the AI debate (your decision) but still passes the risk limits: kill switch, daily loss, drawdown, max positions, one position per coin and exposure caps.</p>
+  <label>Admin password <input type="password" id="mt-pass" autocomplete="current-password" required></label>
+  <p class="err" id="mt-err"></p>
+  <div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">BUY</button></div>
+</form></dialog>
+
+<dialog id="dlg-coins"><form method="dialog" id="f-coins">
+  <h3>Coins the bot trades</h3>
+  <p class="note">Pinned coins are always traded; the scanner adds its best picks on top (max <span id="co-max">25</span> coins). New coins join the running fleet immediately.</p>
+  <div id="co-pinned" class="chips-w"></div>
+  <div class="ctl-grid">
+    <label>Add coin <input id="co-add" list="co-syms" placeholder="e.g. LINKUSDT" autocomplete="off"><datalist id="co-syms"></datalist></label>
+    <label>Scanner picks <input id="co-picks" type="number" min="0" max="20" step="1" value="10"></label>
+  </div>
+  <p class="note" id="co-now"></p>
+  <label>Admin password <input type="password" id="co-pass" autocomplete="current-password" required></label>
+  <p class="err" id="co-err"></p>
+  <div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">SAVE</button></div>
+</form></dialog>
+
+<dialog id="dlg-pass"><form method="dialog" id="f-pass">
+  <h3 id="pw-title">Confirm</h3>
+  <p class="note" id="pw-text"></p>
+  <label>Admin password <input type="password" id="pw-pass" autocomplete="current-password" required></label>
+  <p class="err" id="pw-err"></p>
+  <div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="pw-ok">Confirm</button></div>
+</form></dialog>
+
 <footer class="foot"><span class="foot-brand"><img src="/assets/z-emblem-large.png" alt="" width="18" height="14"> ZILLERS · quant trading terminal</span><span>Live view of the fleet's coins · prices stream every second · paper / testnet money only · no investment advice</span></footer>
 <script src="/assets/lightweight-charts.standalone.production.js"></script>
 <script src="/live.js"></script>
+<script src="/live-admin.js"></script>
 </body>
 </html>

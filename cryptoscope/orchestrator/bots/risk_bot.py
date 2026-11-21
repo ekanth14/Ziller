@@ -223,8 +223,8 @@ class RiskBot(BaseBot):
 
     def _market_filter_reasons(self, intent) -> List[str]:
         """Vetoes from market-wide filters for a NEW long. Any filter error means no opinion."""
-        if intent.direction != "BUY" or intent.symbol in self.open_positions:
-            return []
+        if intent.direction != "BUY" or intent.symbol in self.open_positions or (intent.metadata or {}).get("manual"):
+            return []       # optional market filters do not override an explicit operator order
         out = []
         for name, f in self.market_filters.items():
             try:
@@ -438,6 +438,10 @@ class RiskBot(BaseBot):
         approved_usd = sizing_res.get("position_size_usd", 0.0)
         approved_qty = sizing_res.get("position_qty", 0.0)
         risk_usd = sizing_res.get("risk_usd", 0.0)
+        manual_usd = (intent.metadata or {}).get("manual_size_usd")
+        if manual_usd:      # operator chose the amount; the caps below still apply
+            approved_usd = float(manual_usd)
+            approved_qty = approved_usd / entry
 
         # Gate 6: Per-Coin Exposure Cap
         existing_exposure = self.open_positions.get(intent.symbol, {}).get("usd_value", 0.0)

@@ -158,6 +158,20 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
 
     from cryptoscope.desk.live_view import PriceCache, build_live
     live_prices = PriceCache()   # one batched Binance price request per second, shared by every viewer
+    from cryptoscope.orchestrator.commands import CommandQueue
+    from cryptoscope.trading_universe import filter_symbols
+    command_queue = CommandQueue()   # admin commands to the running fleet (CommandBot), with audit trail
+    _tradable_cache = {"at": 0.0, "symbols": set()}
+
+    def _tradable_symbols():
+        """Binance spot USDT symbols currently TRADING (cached 1 h; empty set on failure = reject)."""
+        if time.time() - _tradable_cache["at"] > 3600 or not _tradable_cache["symbols"]:
+            try:
+                from cryptoscope.desk.scanner import ENDPOINTS, fetch_trading_usdt_symbols
+                _tradable_cache.update(symbols=fetch_trading_usdt_symbols(ENDPOINTS[0]), at=time.time())
+            except Exception:
+                pass
+        return _tradable_cache["symbols"]
 
     from cryptoscope.desk.market_structure import MarketStructure
     from cryptoscope.desk.strategy_lab import record_promotions, run_lab
@@ -329,6 +343,7 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 "/pnl.js": ("pnl.js", "text/javascript"),
                 "/live": ("live.html", "text/html"),
                 "/live.js": ("live.js", "text/javascript"),
+                "/live-admin.js": ("live-admin.js", "text/javascript"),
             }
             if url.path in assets:
                 name, kind = assets[url.path]
@@ -417,6 +432,18 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
             if url.path == "/api/live":
                 return self.json(200, build_live(ROOT / "work" / "runtime", fleet.status(), live_prices,
                                                  with_detail=(query.get("symbol", [None])[0] or None)))
+            if url.path == "/api/live/coins":
+                from cryptoscope.desk import fleet_coins
+                return self.json(200, {**fleet_coins.load(), "max_fleet_symbols": fleet_coins.max_fleet_symbols(),
+                                       "fleet_symbols": fleet.status().get("symbols") or []})
+            if url.path.startswith("/api/live/commands"):
+                tail = url.path[len("/api/live/commands"):].strip("/")
+                if tail:
+                    if not tail.isdigit():
+                        return self.json(400, {"error": "bad id"})
+                    c = command_queue.get(int(tail))
+                    return self.json(200 if c else 404, c or {"error": "not found"})
+                return self.json(200, {"commands": command_queue.recent(20)})
             if url.path == "/api/live/candles":
                 from cryptoscope.desk.feed import fetch_klines
                 from cryptoscope.desk.live_view import coin_book
@@ -1661,6 +1688,79 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
 
             # Scanner autopilot: scan all USDT pairs, trade the top 10 (BTC/ETH/SOL excluded), rescan every 4 h (admin + CSRF)
             # START ALL: test every LLM / decision model / safety system, then launch the bots (admin + CSRF)
+            # ---------------- Live trading controls (admin session + CSRF + password re-entry on every action)
+            if url.path in {"/api/live/manual", "/api/live/position", "/api/live/bot", "/api/live/coins"}:
+                if session.get("role") != "admin":
+                    return self.json(403, {"error": "Admin role required"})
+                admin_user = auth_store.get_user_by_id(session["user_id"])
+                email = (admin_user or {}).get("email", "")
+                locked, rem = lockout_mgr.is_locked(email)
+                if locked:
+                    return self.json(423, {"error": f"Too many wrong passwords; locked for {rem} s"})
+                if not admin_user or not verify_password(str(body.get("password", "")), admin_user["password_hash"]):
+                    lockout_mgr.record_failure(email)
+                    return self.json(401, {"error": "Wrong administrator password"})
+                lockout_mgr.record_success(email)
+                if kill_switch.halted and url.path != "/api/live/coins" and not (
+                        url.path == "/api/live/position" and body.get("action") == "close"):
+                    return self.json(409, {"error": "Emergency halt is engaged; only closing positions is allowed"})
+                fst = fleet.status()
+                needs_fleet = url.path != "/api/live/coins"
+                if needs_fleet and not fst.get("running"):
+                    return self.json(409, {"error": "The trading fleet is not running; press START ALL first"})
+                actor = email or "admin"
+                try:
+                    if url.path == "/api/live/manual":
+                        sym = str(body.get("symbol", "")).strip().upper()
+                        usd, stop_pct = float(body.get("usd", 0)), float(body.get("stop_pct", 0)) / 100
+                        target_pct = float(body.get("target_pct", 0)) / 100
+                        kept, dropped = filter_symbols([sym])
+                        if not kept:
+                            return self.json(400, {"error": f"{sym or 'symbol'} is excluded or not a USDT symbol"})
+                        if sym not in _tradable_symbols():
+                            return self.json(400, {"error": f"{sym} is not trading on Binance spot"})
+                        if not 5 <= usd <= 100_000 or not 0.5 <= stop_pct * 100 <= 20 or not 0.2 <= target_pct * 100 <= 100:
+                            return self.json(400, {"error": "Amount 5-100,000 USDT; stop 0.5-20 %; target 0.2-100 %"})
+                        cid = command_queue.submit("MANUAL_BUY", {"symbol": sym, "usd": usd, "stop_pct": stop_pct,
+                                                                  "target_pct": target_pct}, actor)
+                    elif url.path == "/api/live/position":
+                        sym = str(body.get("symbol", "")).strip().upper()
+                        action = str(body.get("action", ""))
+                        if action == "close":
+                            cid = command_queue.submit("CLOSE", {"symbol": sym}, actor)
+                        elif action == "modify":
+                            cid = command_queue.submit("MODIFY", {"symbol": sym, "stop": float(body["stop"]),
+                                                                  "target": float(body["target"])}, actor)
+                        else:
+                            return self.json(400, {"error": "action must be close or modify"})
+                    elif url.path == "/api/live/bot":
+                        action = str(body.get("action", ""))
+                        if action not in {"pause", "resume"}:
+                            return self.json(400, {"error": "action must be pause or resume"})
+                        cid = command_queue.submit(action.upper(), {}, actor)
+                    else:   # /api/live/coins
+                        from cryptoscope.desk import fleet_coins
+                        pinned = [str(x).strip().upper() for x in body.get("pinned", []) if str(x).strip()]
+                        kept, dropped = filter_symbols(pinned)
+                        if dropped:
+                            return self.json(400, {"error": f"Excluded from trading: {', '.join(dropped)}"})
+                        bad = [x for x in kept if x not in _tradable_symbols()]
+                        if bad:
+                            return self.json(400, {"error": f"Not trading on Binance spot: {', '.join(bad)}"})
+                        doc = fleet_coins.save(kept, int(body.get("scanner_picks", 10)), actor)
+                        cid = None
+                        if fst.get("running"):      # add new coins to the running fleet now (no restart)
+                            current = set(fst.get("symbols") or [])
+                            last_top = (autopilot.last or {}).get("top") or []
+                            want = fleet_coins.merge(kept, [x for x in last_top if x not in kept], doc["scanner_picks"])
+                            new = [x for x in want if x not in current]
+                            if new:
+                                cid = command_queue.submit("ADD_SYMBOLS", {"symbols": new}, actor)
+                        return self.json(200, {"ok": True, "settings": doc, "command_id": cid})
+                except (ValueError, KeyError, TypeError) as err:
+                    return self.json(400, {"error": str(err)})
+                return self.json(202, {"ok": True, "command_id": cid})
+
             if url.path == "/api/system/startup":
                 if session.get("role") != "admin":
                     return self.json(403, {"error": "Admin role required to start the system"})
