@@ -4,12 +4,20 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 108 · Fix 39 · Modification 13 · Deletion 21 · Docs 38 · Security 2 · Test 3
+Totals: Upgrade 109 · Fix 39 · Modification 14 · Deletion 21 · Docs 39 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-11-22 (Sunday)
 
+- **01:06 IST** · **Upgrade** · feat(live): manual trading, password-protected admin controls, and more coins (`8bd3b42`, Ekanth B S)
+  - Files: +5 added · ~12 modified · −0 deleted
+  - Added: `cryptoscope/dashboard/static/live-admin.js`, `cryptoscope/desk/fleet_coins.py`, `cryptoscope/orchestrator/bots/command_bot.py`, `cryptoscope/orchestrator/commands.py`, `tests/test_manual_trading.py`
+  - Details: Live page: MANUAL TRADE (coin, USDT amount, stop %, target %), per-coin CLOSE POSITION and EDIT STOP/TARGET, PAUSE/RESUME BOT ENTRIES, and COINS (pinned coins + scanner picks, up to 25). Every action requires an admin session + CSRF token + the admin password re-entered; wrong passwords count toward the login lockout. Commands go through an audited queue (work/runtime/fleet_commands.db) to a new CommandBot inside the fleet. Manual buys run the same pre-trade risk checks as bot trades (daily loss, drawdown, protections, max positions, one per coin, entry cap) and the exposure caps; they skip on
+- **00:36 IST** · **Modification** · chore: ignore generated reports/ output (`6007812`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
+- **00:36 IST** · **Docs** · docs: update CHANGES.md (`ab987aa`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **00:36 IST** · **Deletion** · chore(cleanup): delete .github CI, old generated reports, design mockups, old root docs and Kronos leftovers (`1a09e37`, Ekanth B S)
   - Files: +0 added · ~2 modified · −123 deleted
   - Deleted: `.github/workflows/ci.yml`, `AUDIT.md`, `CHANGELOG.md`, `MULTI_BOT_PRODUCTION_REPORT.md`, `PRODUCTION_REPORT.md`, `TRANSFORMATION_CHANGES.md`, `ZILLERS_QUANT_ARCHITECTURE.md`, `design/stitch/quant-crypto-trading-dashboard.zip`, `design/stitch/quant-crypto-trading-dashboard/01-aura-main-dashboard/index.html`, `design/stitch/quant-crypto-trading-dashboard/01-aura-main-dashboard/metadata.json`, `design/stitch/quant-crypto-trading-dashboard/01-aura-main-dashboard/preview.png`, `design/stitch/quant-crypto-trading-dashboard/02-aura-order-book-liquidity/index.html` … and 111 more
