@@ -4,12 +4,18 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 109 · Fix 39 · Modification 14 · Deletion 21 · Docs 39 · Security 2 · Test 3
+Totals: Upgrade 110 · Fix 39 · Modification 14 · Deletion 21 · Docs 40 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-11-22 (Sunday)
 
+- **08:42 IST** · **Upgrade** · feat(lab): strategy discovery - internet research, LLM rule translation, gate testing, every 3 days (`401089c`, Ekanth B S)
+  - Files: +3 added · ~5 modified · −0 deleted
+  - Added: `cryptoscope/dashboard/static/lab-discovery.js`, `cryptoscope/desk/strategy_discovery.py`, `tests/test_strategy_discovery.py`
+  - Details: strategy_discovery.py: reads new arXiv / GitHub strategy ideas (titles + summaries only), the local LLM turns each into a whitelisted JSON rule (no code from the internet ever runs), a local generator adds 12 new building-block combinations, and every rule is tested through the Lab promotion gate on BTC/ETH/XRP 1h with the DSR trial count = every rule ever tested. Passing on >= 2 markets makes a rule a Lab candidate (disc_<id>); survivors are re-tested every run. Runs every 3 days (scheduler thread; missed runs start after the next dashboard start), or on demand; refused while the emergency ha
+- **01:06 IST** · **Docs** · docs: update CHANGES.md (`32c86af`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **01:06 IST** · **Upgrade** · feat(live): manual trading, password-protected admin controls, and more coins (`8bd3b42`, Ekanth B S)
   - Files: +5 added · ~12 modified · −0 deleted
   - Added: `cryptoscope/dashboard/static/live-admin.js`, `cryptoscope/desk/fleet_coins.py`, `cryptoscope/orchestrator/bots/command_bot.py`, `cryptoscope/orchestrator/commands.py`, `tests/test_manual_trading.py`
