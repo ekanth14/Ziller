@@ -4,12 +4,17 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 110 · Fix 39 · Modification 14 · Deletion 21 · Docs 40 · Security 2 · Test 3
+Totals: Upgrade 110 · Fix 40 · Modification 14 · Deletion 21 · Docs 41 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-11-22 (Sunday)
 
+- **08:56 IST** · **Fix** · fix(lab): Lab page layout, discovery table, reject self-comparing rules (`a69c4e0`, Ekanth B S)
+  - Files: +0 added · ~4 modified · −0 deleted
+  - Details: Every section uses the full width (the right column was empty beside the strategy table); the rotation / meta-labeling and formulas / catalog panels pair up side by side; one column < 1100px. Strategy and discovery tables scroll inside their panel with a sticky header (full length on phones, so swipes scroll the page); formulas box is bounded. Long explanations fold into "How to read this table" / "How discovery works". Discovery: stat tiles, a pass/fail/removed filter with counts, tighter rows, short dates. validate_spec rejects a condition that compares an indicator with itself (the LLM prod
+- **08:42 IST** · **Docs** · docs: update CHANGES.md (`bd602f4`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **08:42 IST** · **Upgrade** · feat(lab): strategy discovery - internet research, LLM rule translation, gate testing, every 3 days (`401089c`, Ekanth B S)
   - Files: +3 added · ~5 modified · −0 deleted
   - Added: `cryptoscope/dashboard/static/lab-discovery.js`, `cryptoscope/desk/strategy_discovery.py`, `tests/test_strategy_discovery.py`
