@@ -116,6 +116,9 @@ def _cond(c: Any) -> Dict[str, Any]:
             raise SpecError("a condition must compare at least one indicator")
         left, right, op = right, left, {">": "<", "<": ">", "crosses_above": "crosses_below",
                                         "crosses_below": "crosses_above"}[op]
+    base = lambda f: {k: v for k, v in f.items() if k != "mult"}  # noqa: E731
+    if isinstance(right, dict) and base(left) == base(right):
+        raise SpecError("a condition compares an indicator with itself")   # e.g. close > 0.995 x close: always true
     return {"left": left, "op": op, "right": right}
 
 

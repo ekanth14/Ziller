@@ -35,6 +35,7 @@ def test_spec_whitelist_rejects_anything_outside_it():
         {**RSI_SPEC, "entry": []},
         {**RSI_SPEC, "exit": [], "max_hold": 0},
         {**RSI_SPEC, "entry": [{"left": {"ind": "sma", "n": 5, "mult": 50}, "op": ">", "right": 1}]},
+        {**RSI_SPEC, "entry": [{"left": {"ind": "close"}, "op": ">", "right": {"ind": "close", "mult": 0.995}}]},
         "not a dict",
     ]
     for b in bad:

@@ -6,7 +6,7 @@
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct = (v, d = 2) => v == null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(d)}%`;
-const when = t => t ? new Date(t * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '—';
+const short = t => t ? new Date(t * 1000).toLocaleString([], {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '—';
 let user = null, data = null, timer = null, toastTimer = null, wasRunning = false;
 
 function toast(msg, ok = true) {
@@ -54,30 +54,34 @@ function render() {
   const s = d.schedule || {}, p = d.progress || {}, runs = d.runs || [];
   $('disc-auto').checked = !!s.enabled;
   const last = runs[0];
-  $('disc-top').innerHTML =
-    `<span>Last run <b>${when(s.last_run)}</b></span>` +
-    `<span>Next run <b>${s.enabled ? (s.next_run && s.next_run > Date.now() / 1000 ? when(s.next_run) : 'due — starts within 10 min') : 'auto off'}</b></span>` +
-    `<span>Rules tested <b>${d.total_trials}</b></span><span>Passing <b class="${d.passed ? 'gate-ok' : ''}">${d.passed}</b></span>` +
-    `<span>Markets <b>${esc((d.markets || []).join(', '))} · ${esc(d.interval)}</b></span>` +
-    (last ? `<span class="muted">last run: ${last.ideas} ideas, ${last.llm_rules} LLM rules, ${last.generated} generated, ${last.tested} tested, ${last.passed} passed (${last.seconds}s, ${esc(last.trigger)})</span>` : '');
+  const tile = (k, v, c = '') => `<div><span>${k}</span><b class="${c}">${v}</b></div>`;
+  $('disc-top').innerHTML = tile('LAST RUN', short(s.last_run)) +
+    tile('NEXT RUN', s.enabled ? (s.next_run && s.next_run > Date.now() / 1000 ? short(s.next_run) : 'due (within 10 min)') : 'auto off') +
+    tile('RULES TESTED', d.total_trials) + tile('PASSING', d.passed, d.passed ? 'gate-ok' : '') +
+    tile('TEST MARKETS', `${esc((d.markets || []).map(m => m.replace('USDT', '')).join(' · '))} · ${esc(d.interval)}`);
+  $('disc-last').textContent = last ? `Last run (${last.trigger}, ${last.seconds}s): ${last.ideas} new ideas online, ` +
+    `${last.llm_rules} turned into rules by the LLM, ${last.generated} generated, ${last.tested} tested, ${last.passed} passed.` : '';
   $('disc-run').disabled = !!p.running;
   $('disc-run').textContent = p.running ? `RUNNING — ${String(p.stage || '').toUpperCase()}` : 'RUN DISCOVERY NOW';
   $('disc-prog').textContent = (p.log || []).slice(-12).join('\n');
-  const cands = d.candidates || [];
+  const all = d.candidates || [], filter = $('disc-filter').value;
+  const cands = filter === 'all' ? all : all.filter(c => c.status === filter);
+  const n = st => all.filter(c => c.status === st).length;
+  $('disc-count').textContent = all.length ? `${all.length} rules · ${n('PASSED')} passing · ${n('FAILED')} failed` + (n('REMOVED') ? ` · ${n('REMOVED')} removed` : '') : '';
   $('disc-tbl').innerHTML = cands.length ? '<thead><tr><th>Status</th><th>Rule</th><th>Family</th><th>Source</th><th>Markets</th>' +
     '<th class="num">Best OOS trades</th><th class="num">Best expectancy</th><th>Result</th><th>Tested</th><th></th></tr></thead><tbody>' +
     cands.map(c => {
       const src = c.source || {};
       const link = src.url ? `<a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer" title="${esc(src.title)}">${esc(src.kind)}</a>` : esc(src.kind || '—');
       return `<tr><td><span class="st ${esc(c.status)}">${esc(c.status)}</span></td>` +
-        `<td class="disc-rule"><b style="color:var(--txt)">${esc(c.spec.name)}</b><br>${esc(c.rule)}</td>` +
+        `<td class="disc-rule"><b>${esc(c.spec.name)}</b><br>${esc(c.rule)}</td>` +
         `<td>${esc(c.spec.family)}</td><td>${link}</td>${marketCells(c)}` +
         `<td class="num">${best(c, 'oos_trades') ?? '—'}</td><td class="num">${pct(best(c, 'expectancy'))}</td>` +
-        `<td class="muted" style="white-space:normal;min-width:180px;font-size:11px">${esc(c.summary || '')}</td>` +
-        `<td class="muted">${when(c.last_tested)} ×${c.times_tested || 1}</td>` +
-        `<td>${c.status !== 'REMOVED' ? `<button class="btn" data-rm="${esc(c.id)}" title="Remove this rule from the Lab">REMOVE</button>` : ''}</td></tr>`;
+        `<td class="disc-why">${esc(c.summary || '')}</td>` +
+        `<td class="muted" title="Tested ${c.times_tested || 1}×">${short(c.last_tested)}</td>` +
+        `<td>${c.status !== 'REMOVED' ? `<button class="btn sm" data-rm="${esc(c.id)}" title="Remove this rule from the Lab">REMOVE</button>` : ''}</td></tr>`;
     }).join('') + '</tbody>'
-    : '<tbody><tr><td class="muted">No rules yet. Press RUN DISCOVERY NOW (takes a few minutes: the local LLM reads each idea).</td></tr></tbody>';
+    : `<tbody><tr><td class="muted">${all.length ? 'No rules match this filter.' : 'No rules yet. Press RUN DISCOVERY NOW (takes a few minutes: the local LLM reads each idea).'}</td></tr></tbody>`;
   if (wasRunning && !p.running) toast(last ? `Discovery finished: ${last.tested} rules tested, ${last.passed} passed` : 'Discovery finished', !!last);
   wasRunning = !!p.running;
   clearTimeout(timer);
@@ -88,6 +92,7 @@ async function load() {
   catch { clearTimeout(timer); timer = setTimeout(load, 15000); }
 }
 
+$('disc-filter').addEventListener('change', render);
 $('disc-run').addEventListener('click', async () => {
   if (!needAdmin()) return;
   try { await post('/api/lab/discovery/run', {}); toast('Discovery started'); wasRunning = true; load(); }
