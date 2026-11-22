@@ -66,7 +66,8 @@ class LabSignalBot(BaseBot):
         candles = update.candles or []
         if not active or len(candles) < self.min_bars:
             return
-        from cryptoscope.desk.strategy_lab import STRATEGIES
+        from cryptoscope.desk.strategy_lab import all_strategies
+        strategies = all_strategies()       # built-in + discovery survivors
         bar_id = candles[-1].get("open_time", len(candles))
         for promo in active:
             key = promo["strategy"]
@@ -74,7 +75,7 @@ class LabSignalBot(BaseBot):
                 continue                                  # this closed bar was already evaluated
             self._last_bar[(update.symbol, key)] = bar_id
             try:
-                pos = list(STRATEGIES[key][2](candles))
+                pos = list(strategies[key][2](candles))
             except Exception as exc:
                 self.errors += 1
                 logger.warning("[%s] %s on %s failed: %s", self.name, key, update.symbol, exc)

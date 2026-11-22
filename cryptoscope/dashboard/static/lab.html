@@ -34,6 +34,19 @@
   .heat td{font-family:var(--mono);font-size:11px;text-align:center;padding:3px 4px}
   .hist{display:flex;align-items:flex-end;gap:2px;height:160px;border-bottom:1px solid var(--line)}
   .hist i{flex:1;min-width:3px;border-radius:2px 2px 0 0}
+  .disc-top{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12px}
+  .disc-top b{font-family:var(--mono)}
+  .disc-sw{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px}
+  .tools .disc-sw{white-space:nowrap}
+  #disc-auto{width:16px!important;min-width:0;flex:none;margin:0;padding:0}
+  .disc-prog{font-size:11px;color:var(--muted);margin:8px 0 0;max-height:130px;overflow:auto;white-space:pre-wrap;font-family:var(--mono)}
+  .disc-rule{white-space:normal!important;min-width:280px;font-size:11px;color:var(--muted)}
+  .st{font:700 10px var(--mono);letter-spacing:.06em;padding:2px 8px;border-radius:999px;border:1px solid var(--line)}
+  .st.PASSED{color:var(--green,#22e39b);border-color:rgba(46,230,166,.5)}.st.FAILED{color:var(--muted)}.st.REMOVED{color:var(--red)}
+  dialog{max-width:min(420px,calc(100vw - 32px))}
+  .toast{position:fixed;right:16px;bottom:56px;z-index:60;max-width:min(420px,calc(100vw - 32px));padding:10px 14px;border-radius:var(--radius-sm);
+         background:var(--bg2);border:1px solid var(--line);box-shadow:var(--shadow);font-size:12px;display:none}
+  .toast.show{display:block}.toast.ok{border-color:rgba(46,230,166,.5)}.toast.bad{border-color:rgba(255,93,125,.5)}
 </style>
 </head>
 <body>
@@ -55,7 +68,19 @@
     <div id="eq"></div>
     <p class="warn" id="warn"></p>
     <div class="tbl-wrap"><table id="tbl" class="tbl"></table></div>
-    <p class="muted" style="font-size:11px">Click a row to show/hide its equity curve. p-value: strategy timing vs the same exposure at random (1,000 shuffles), Bonferroni-corrected across every candidate — ✓ means it beats chance on this history. OOS = return on the last 30% of bars (no parameter was tuned on any of it). GATE: each entry is replayed as the bot's own SCALP bracket (target / stop / 4 h, at least 10 bp per side); a candidate is promoted only with ≥ 100 out-of-sample trades, Deflated-Sharpe p &lt; 0.05, PBO &lt; 0.3 and positive expectancy after fees. Promoted candidates are written to work/runtime/promoted_strategies.json; nothing trades them automatically. Past results do not predict future returns.</p>
+    <p class="muted" style="font-size:11px">Click a row to show/hide its equity curve. p-value: strategy timing vs the same exposure at random (1,000 shuffles), Bonferroni-corrected across every candidate — ✓ means it beats chance on this history. OOS = return on the last 30% of bars (no parameter was tuned on any of it). GATE: each entry is replayed as the bot's own SCALP bracket (target / stop / 4 h, at least 10 bp per side); a candidate is promoted only with ≥ 100 out-of-sample trades, Deflated-Sharpe p &lt; 0.05, PBO &lt; 0.3 and positive expectancy after fees. Promoted candidates are written to work/runtime/promoted_strategies.json; the fleet's Lab-signal bot uses only those promoted for its own coin and candle interval, and each of its signals still goes through the debate, meta-label and risk gates. Past results do not predict future returns.</p>
+  </section>
+  <section class="panel" style="grid-column:1/-1" id="discovery">
+    <div class="ph"><span><b>STRATEGY DISCOVERY</b> <em>internet research → local LLM → safe rule → Lab gate · every 3 days</em></span>
+      <span class="tools">
+        <label class="disc-sw" title="Run discovery automatically every 3 days"><input type="checkbox" id="disc-auto"> AUTO EVERY 3 DAYS</label>
+        <button id="disc-run" class="btn primary">RUN DISCOVERY NOW</button>
+        <span id="disc-who" class="muted" style="font-size:11px"></span>
+      </span></div>
+    <div class="disc-top" id="disc-top"><span class="muted">loading…</span></div>
+    <div class="disc-prog" id="disc-prog"></div>
+    <div class="tbl-wrap"><table id="disc-tbl" class="tbl"></table></div>
+    <p class="muted" style="font-size:11px">Each run reads new arXiv papers and GitHub projects about crypto trading rules (titles and summaries only; no code is downloaded or run), asks the local LLM to turn each idea into a rule built only from whitelisted indicators, adds a dozen new combinations from a local generator, then backtests everything on 1h candles of the test markets through the same promotion gate as above, with the Deflated-Sharpe trial count set to every rule ever tested. A rule passes only if it clears the gate on at least 2 markets. Survivors are re-tested every run and appear in the Lab table as "Discovered: …" candidates; like any candidate, one reaches the bots only once it passes the gate on the fleet's own coin and interval, and every signal still faces the debate and risk gates. Most rules fail — that is the gate working.</p>
   </section>
   <section class="panel" style="grid-column:1/-1">
     <div class="ph"><span><b>STRATEGY REPORT</b> <em>QuantConnect LEAN-style statistics · click a row above or pick one</em></span>
@@ -97,7 +122,16 @@
   </section>
 </main>
 <footer class="foot"><span class="foot-brand"><img src="/assets/z-emblem-large.png" alt="" width="18" height="14"> ZILLERS · quant trading terminal</span><span>Paper &amp; testnet · no investment advice</span></footer>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<dialog id="dlg-login"><form method="dialog" id="f-login">
+  <h3>Sign in (admin)</h3>
+  <label>Email <input type="email" id="li-email" autocomplete="username" required></label>
+  <label>Password <input type="password" id="li-pass" autocomplete="current-password" required></label>
+  <p class="err" id="li-err"></p>
+  <div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Sign in</button></div>
+</form></dialog>
 <script src="/assets/lightweight-charts.standalone.production.js"></script>
 <script src="/lab.js"></script>
+<script src="/lab-discovery.js"></script>
 </body>
 </html>

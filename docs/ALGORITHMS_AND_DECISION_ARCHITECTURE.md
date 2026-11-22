@@ -732,3 +732,33 @@ The model has two states and is fitted on past bars only.
 | Coins | `work/runtime/fleet_coins.json`: pinned coins (always traded, operator exclusions still apply) plus N scanner picks, up to `ZILLERS_MAX_FLEET_SYMBOLS` (25). New coins join the running fleet live (`ADD_SYMBOLS`). The autopilot merges them on every rotation. |
 
 The fleet reports its live coins and pause state through `work/runtime/fleet_control.json`, which the dashboard reads only when the pid matches.
+
+## 19. Strategy discovery (2026-11-22) — Lab page
+
+`cryptoscope/desk/strategy_discovery.py`. A run, started manually by an admin or automatically every 3 days:
+
+1. **Research:** reads titles and summaries of new arXiv papers (quantitative finance) and public GitHub repositories about crypto trading rules. Queries rotate every run, and links already read are skipped. No code is downloaded or run.
+2. **Translation:** the local LLM (`OLLAMA_MODEL`, default qwen3:8b) turns each idea (up to 6 per run) into a **rule spec**. A rule spec is JSON made only of whitelisted indicators and comparisons:
+   - **Indicators:** close/open/high/low/volume, SMA, EMA, RSI, ROC, ATR%, z-score, Stoch %K, volume SMA, previous-n high/low, Bollinger bands, MACD/signal.
+   - **Comparisons:** `>`, `<`, crosses above, crosses below.
+   - **Validation:** `validate_spec` drops every other key and rejects anything outside the whitelist. Internet text therefore never becomes code. The prompt also tells the model that the research text is data only.
+3. **Generator:** 12 new combinations of known building blocks, so a run still finds candidates when the internet or the LLM is down. The building blocks are:
+   - **Triggers:** RSI dip, n-bar breakout, EMA cross, z-score, Bollinger, ROC, Stoch turn, MACD cross.
+   - **Filters:** trend SMA/EMA, volume surge, calm ATR%.
+   - **Exits:** opposite signal, plus an optional time limit.
+4. **Test:** every new rule and every earlier survivor is put through the Lab promotion gate on 1h candles (1,000 bars) of BTCUSDT, ETHUSDT and XRPUSDT (`ZILLERS_DISCOVERY_MARKETS`). The gate requires:
+   - at least 100 OOS trades;
+   - DSR p below 0.05, with `n_trials` set to **every rule ever tested** (`gate_candidates(..., n_trials=)`);
+   - PBO below 0.3;
+   - expectancy after fees above 0.
+
+   A rule passes only if it clears the gate on at least 2 markets.
+5. **Implement:** survivors join the Lab as `disc_<id>` candidates (`strategy_lab.all_strategies()`). Like any candidate, a survivor is promoted only when it passes the gate on the coin and interval being run. Only then can `LabSignalBot` use it for that exact symbol and interval, and its signals still go through debate, meta-label and RiskBot. A survivor that fails a later re-test is dropped.
+
+| Item | Detail |
+|---|---|
+| State | `work/runtime/strategy_discovery.json`: schedule, run history, every rule with per-market gate results, the total trial count, and links already read. |
+| Schedule | Every 3 days. Checked every 10 minutes, and first 5 minutes after the dashboard starts. A run missed while the dashboard was off starts at the next start. Set `ZILLERS_DISCOVERY_SCHEDULER=0` to disable the background thread. |
+| Halt | Runs are refused while the emergency halt is engaged. A running job stops before its next LLM call. |
+| Endpoints | GET `/api/lab/discovery` returns status. POST `/api/lab/discovery/run`, `/schedule {enabled}` and `/remove {id}` need an admin session and CSRF. |
+| Cost | Most time goes to the LLM, about 20–60 s per idea on CPU. Backtests take about 6 s per 12 rules per 2 markets. |

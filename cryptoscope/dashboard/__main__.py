@@ -177,6 +177,10 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     from cryptoscope.desk.strategy_lab import record_promotions, run_lab
     market_structure = MarketStructure()
     _lab_cache = {}
+    from cryptoscope.desk.strategy_discovery import Discovery
+    discovery = Discovery(klines=lambda s, i, n: _klines(s, i, n), halted=lambda: kill_switch.halted)
+    if os.environ.get("ZILLERS_DISCOVERY_SCHEDULER", "1") != "0":
+        discovery.scheduler()   # a run every 3 days (when enabled); first check 5 min after start-up
     _insight_cache = {}   # signal-source accuracy, 5 min
 
     def _fleet_positions_open():
@@ -339,6 +343,7 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 "/bots.js": ("bots.js", "text/javascript"),
                 "/lab": ("lab.html", "text/html"),
                 "/lab.js": ("lab.js", "text/javascript"),
+                "/lab-discovery.js": ("lab-discovery.js", "text/javascript"),
                 "/pnl": ("pnl.html", "text/html"),
                 "/pnl.js": ("pnl.js", "text/javascript"),
                 "/live": ("live.html", "text/html"),
@@ -545,6 +550,8 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 except Exception as err:
                     return self.json(503, {"status": "UNAVAILABLE", "error": type(err).__name__})
                 return self.json(200 if res.get("status") == "OK" else 503, res)
+            if url.path == "/api/lab/discovery":
+                return self.json(200, discovery.status())
             if url.path == "/api/lab":
                 sym = query.get("symbol", ["BTCUSDT"])[0].upper()
                 iv = query.get("interval", ["1d"])[0]
@@ -1688,6 +1695,20 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
 
             # Scanner autopilot: scan all USDT pairs, trade the top 10 (BTC/ETH/SOL excluded), rescan every 4 h (admin + CSRF)
             # START ALL: test every LLM / decision model / safety system, then launch the bots (admin + CSRF)
+            # ---------------- Strategy discovery (admin + CSRF): run now, auto every 3 days on/off, remove a rule
+            if url.path in {"/api/lab/discovery/run", "/api/lab/discovery/schedule", "/api/lab/discovery/remove"}:
+                if session.get("role") != "admin":
+                    return self.json(403, {"error": "Admin role required"})
+                if url.path.endswith("/run"):
+                    res = discovery.start("manual", session.get("email", "admin"))
+                    return self.json(202 if res["started"] else 409, res)
+                if url.path.endswith("/schedule"):
+                    return self.json(200, {"schedule": discovery.set_schedule(bool(body.get("enabled")))})
+                sid = str(body.get("id", ""))
+                if not (len(sid) == 10 and sid.isalnum()):
+                    return self.json(400, {"error": "Invalid rule id"})
+                return self.json(200, {"removed": sid}) if discovery.remove(sid) else self.json(404, {"error": "Rule not found"})
+
             # ---------------- Live trading controls (admin session + CSRF + password re-entry on every action)
             if url.path in {"/api/live/manual", "/api/live/position", "/api/live/bot", "/api/live/coins"}:
                 if session.get("role") != "admin":

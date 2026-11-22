@@ -716,6 +716,15 @@ def _extra_metrics(rets, curve, trades, bars_per_year):
         return {}
 
 
+def all_strategies() -> Dict[str, tuple]:
+    """Built-in candidates plus the survivors of strategy discovery (desk/strategy_discovery.py)."""
+    try:
+        from cryptoscope.desk.strategy_discovery import discovered_strategies
+        return {**STRATEGIES, **discovered_strategies()}
+    except Exception:  # a broken discovery file never takes the Lab down
+        return dict(STRATEGIES)
+
+
 def run_lab(c: Candles, interval: str = "1d", fee_bps: float = 10.0, only: Optional[List[str]] = None, slippage_bps: float = 0.0,
             catalog: bool = True) -> Dict[str, object]:
     if interval not in INTERVALS:
@@ -727,7 +736,7 @@ def run_lab(c: Candles, interval: str = "1d", fee_bps: float = 10.0, only: Optio
     bh = {"total_return": c[-1]["close"] / c[0]["open"] - 1,
           "max_drawdown": min(v / max(bh_curve[:i + 1]) - 1 for i, v in enumerate(bh_curve))}
     rows, positions = [], {}
-    for key, (label, family, fn) in STRATEGIES.items():
+    for key, (label, family, fn) in all_strategies().items():
         if only and key not in only:
             continue
         try:
@@ -776,14 +785,15 @@ GATE = {"min_oos_trades": 100, "max_dsr_p": 0.05, "max_pbo": 0.30, "min_expectan
         "min_fee_bps": 10.0, "profile": "SCALP", "cpcv_groups": 10}
 
 
-def gate_candidates(c: Candles, positions: Dict[str, Sequence[int]], interval: str, fee_bps: float) -> Dict[str, Any]:
+def gate_candidates(c: Candles, positions: Dict[str, Sequence[int]], interval: str, fee_bps: float,
+                    n_trials: Optional[int] = None) -> Dict[str, Any]:
     """Out-of-sample gate for every candidate (see the module docstring, "Promotion gate").
 
     Entries are the bars where a candidate's position turns 0 -> 1. Each becomes the bracket trade the
     bot would place: StrategyBot.bracket(profile, ATR14 / close) for target and stop, the profile's
     time limit converted to this interval's bars, fee >= 10 bp per side. One PBO is computed for the
     whole candidate set (the selection process is what overfits), and the DSR is deflated by the
-    number of candidates tried.
+    number of candidates tried (or `n_trials` when more ideas than these were tried, e.g. by discovery).
     """
     n, iv = len(c), INTERVALS[interval]
     fee = max(float(fee_bps), GATE["min_fee_bps"]) / 10000
@@ -829,7 +839,7 @@ def gate_candidates(c: Candles, positions: Dict[str, Sequence[int]], interval: s
     var_sr = float(np.var(srs, ddof=1)) if len(srs) >= 2 else None
     out: Dict[str, Dict[str, Any]] = {}
     for key, p in per.items():
-        d = deflated_sharpe(p.pop("rets"), n_trials=len(keys), var_sharpe=var_sr)
+        d = deflated_sharpe(p.pop("rets"), n_trials=max(len(keys), n_trials or 0), var_sharpe=var_sr)
         reasons = []
         if p["oos_trades"] < GATE["min_oos_trades"]:
             reasons.append(f"{p['oos_trades']} OOS trades < {GATE['min_oos_trades']}")
@@ -883,4 +893,5 @@ def load_promoted_strategies(path: Optional[Path] = None) -> List[Dict[str, Any]
     except (OSError, ValueError):
         return []
     items = doc.get("promoted") if isinstance(doc, dict) else None
-    return [e for e in items if isinstance(e, dict) and e.get("strategy") in STRATEGIES] if isinstance(items, list) else []
+    known = all_strategies()
+    return [e for e in items if isinstance(e, dict) and e.get("strategy") in known] if isinstance(items, list) else []
