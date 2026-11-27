@@ -4,12 +4,21 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 110 · Fix 40 · Modification 14 · Deletion 21 · Docs 41 · Security 2 · Test 3
+Totals: Upgrade 111 · Fix 40 · Modification 14 · Deletion 21 · Docs 42 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
+## 2026-11-28 (Saturday)
+
+- **04:48 IST** · **Upgrade** · feat(data): market-cap size rank, CFTC positioning, macro calendar, Portfolio Lab; fix System page freeze (`8b65593`, Ekanth B S)
+  - Files: +10 added · ~11 modified · −0 deleted
+  - Added: `cryptoscope/dashboard/static/macro.js`, `cryptoscope/dashboard/static/portfolio-lab.js`, `cryptoscope/dashboard/static/positioning.js`, `cryptoscope/desk/cftc_positioning.py`, `cryptoscope/desk/macro_calendar.py`, `cryptoscope/desk/portfolio_lab.py`, `tests/test_cftc_positioning.py`, `tests/test_macro_calendar.py` … and 2 more
+  - Details: Free public sources picked from a list of free Bloomberg alternatives (no API keys, nothing adds a trade): scanner: size_rank uses CoinGecko market cap (cached 1 h, volume fallback); weight stays 0 Markets page: CME Bitcoin/Ether positioning from the CFTC Traders in Financial Futures report macro calendar: US CPI and jobs report (FRED) and FOMC decisions (Federal Reserve), cached 12 h; desk header chip; opt-in veto-only entry blackout (ZILLERS_MACRO_BLACKOUT=1) Lab: Portfolio Lab backtests crypto mixes (equal, inverse vol, trend switch, hold, BTC) with periodic or drift-band rebalancing, net o
+
 ## 2026-11-22 (Sunday)
 
+- **08:56 IST** · **Docs** · docs: update CHANGES.md (`51e45cf`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **08:56 IST** · **Fix** · fix(lab): Lab page layout, discovery table, reject self-comparing rules (`a69c4e0`, Ekanth B S)
   - Files: +0 added · ~4 modified · −0 deleted
   - Details: Every section uses the full width (the right column was empty beside the strategy table); the rotation / meta-labeling and formulas / catalog panels pair up side by side; one column < 1100px. Strategy and discovery tables scroll inside their panel with a sticky header (full length on phones, so swipes scroll the page); formulas box is bounded. Long explanations fold into "How to read this table" / "How discovery works". Discovery: stat tiles, a pass/fail/removed filter with counts, tighter rows, short dates. validate_spec rejects a condition that compares an indicator with itself (the LLM prod
