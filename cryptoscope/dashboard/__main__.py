@@ -136,7 +136,11 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     desk_feed = DeskFeed(ollama_status=_ollama_status, llm_panel=llm_panel, ai_gate=ai_allowed, journal=ai_journal)
     symbol_directory = SymbolDirectory()
     fleet = FleetManager(ROOT)
-    scanner = MarketScanner()
+    from cryptoscope.desk.scanner import fetch_market_caps
+    scanner = MarketScanner(market_caps=fetch_market_caps)   # CoinGecko caps for the size-rank column
+    from cryptoscope.desk.cftc_positioning import CftcPositioning
+    cftc_positioning = CftcPositioning()
+
 
     def _coin_meta():
         listing = coingecko_service.get_top_listings(per_page=150, page=1)
@@ -344,6 +348,9 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 "/lab": ("lab.html", "text/html"),
                 "/lab.js": ("lab.js", "text/javascript"),
                 "/lab-discovery.js": ("lab-discovery.js", "text/javascript"),
+                "/macro.js": ("macro.js", "text/javascript"),
+                "/positioning.js": ("positioning.js", "text/javascript"),
+                "/portfolio-lab.js": ("portfolio-lab.js", "text/javascript"),
                 "/pnl": ("pnl.html", "text/html"),
                 "/pnl.js": ("pnl.js", "text/javascript"),
                 "/live": ("live.html", "text/html"),
@@ -581,6 +588,32 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                     return self.json(503, {"status": "UNAVAILABLE", "error": type(err).__name__})
                 _lab_cache[key] = (time.time(), result)
                 return self.json(200, result)
+            if url.path == "/api/lab/portfolio":
+                from cryptoscope.desk.portfolio_lab import load_candles, parse_assets, run_portfolio_lab
+                try:
+                    assets = parse_assets(query.get("assets", ["BTC,ETH"])[0])
+                    rb = query.get("rebalance", ["monthly"])[0]
+                    cash = float(query.get("cash", ["0"])[0])
+                    fee = float(query.get("fee_bps", ["10"])[0])
+                    if not 0 <= fee <= 100:
+                        raise ValueError("fee_bps must be 0-100")
+                    key = ("portfolio", tuple(assets), rb, cash, fee)
+                    hit = _lab_cache.get(key)
+                    if hit and time.time() - hit[0] < 600:
+                        return self.json(200, hit[1])
+                    result = run_portfolio_lab(load_candles(assets, _klines), rb, cash, fee)
+                except ValueError as err:
+                    return self.json(400, {"error": str(err)})
+                except Exception as err:
+                    return self.json(503, {"status": "UNAVAILABLE", "error": type(err).__name__})
+                _lab_cache[key] = (time.time(), result)
+                return self.json(200, result)
+            if url.path == "/api/macro/calendar":
+                from cryptoscope.desk.macro_calendar import shared_calendar
+                return self.json(200, shared_calendar().status())
+            if url.path == "/api/positioning/cftc":
+                s = cftc_positioning.snapshot()
+                return self.json(200 if s.get("status") in {"OK", "STALE"} else 503, s)
             if url.path == "/api/markets":
                 m = market_directory.markets()
                 return self.json(200 if m.get("status") in {"OK", "STALE"} else 503, m)

@@ -19,8 +19,10 @@ Workflow
                         + W_MOM*z(r21) + W_SIZE*z(-log quote volume)
                 Liu-Tsyvinski-Wu factors, shown as cross-sectional ranks (0 = weakest, 1 = strongest):
                 mom_rank  = rank of the 3-week return r21 (their CMOM factor: winners keep winning);
-                size_rank = rank of -log 24h quote volume (their CSMB factor: small coins earn more;
-                            Binance gives no market cap, so traded value stands in for size).
+                size_rank = rank of -log market cap (their CSMB factor: small coins earn more).
+                            Market caps come from CoinGecko's public /coins/markets (top 500, cached
+                            1 h); when fewer than half the scored coins have one, -log 24h quote volume
+                            stands in for size and params.size_source says so.
                 W_MOM = W_SIZE = 0 until the Strategy Lab validates them: they are columns, not ranking.
 7. Pick      - up to `top_n` (default 10, the fleet's maximum), filled tier by tier:
    a. TREND      - passes every daily filter above (best, slower swing setups);
@@ -201,6 +203,37 @@ MIN_ATR1H = 0.0025 # 0.25%/h: a 0.5-1% target is reachable within a few hours
 MAX_ATR1H = 0.03     # above 3%/h, ordinary noise hits a 0.5-1% stop most of the time
 
 
+COINGECKO_MARKETS = "https://api.coingecko.com/api/v3/coins/markets"
+_caps_cache: Dict[str, Any] = {"at": 0.0, "caps": {}}
+_caps_lock = threading.Lock()
+
+
+def fetch_market_caps(pages: int = 2, ttl: float = 3600.0) -> Dict[str, float]:
+    """{BASE_SYMBOL: market cap in USD} for CoinGecko's top 250 * pages coins, cached for `ttl` seconds.
+
+    When two coins share a ticker, the larger one (listed first) wins. A failed refresh keeps the last
+    good map, so a CoinGecko outage only makes the size column stale.
+    """
+    with _caps_lock:
+        if _caps_cache["caps"] and time.time() - _caps_cache["at"] < ttl:
+            return dict(_caps_cache["caps"])
+    caps: Dict[str, float] = {}
+    try:
+        for page in range(1, pages + 1):
+            rows = _get(f"{COINGECKO_MARKETS}?vs_currency=usd&order=market_cap_desc&per_page=250&page={page}", timeout=15)
+            for row in rows:
+                sym, cap = str(row.get("symbol") or "").upper(), row.get("market_cap")
+                if sym and cap and sym not in caps:
+                    caps[sym] = float(cap)
+    except Exception:
+        if not caps:
+            with _caps_lock:
+                return dict(_caps_cache["caps"])
+    with _caps_lock:
+        _caps_cache.update(at=time.time(), caps=caps)
+    return dict(caps)
+
+
 # Liu-Tsyvinski-Wu momentum and size factor weights in the score. Zero until the Strategy Lab's
 # promotion gate validates them; changing these changes which coins the fleet trades.
 FACTOR_WEIGHTS = {"ltw_momentum": 0.0, "ltw_size": 0.0}
@@ -239,9 +272,11 @@ class MarketScanner:
                  testnet_symbols: Callable[[], set] = lambda: fetch_trading_usdt_symbols(TESTNET),
                  live_symbols: Optional[Callable[[], set]] = None, fallback: Optional[bool] = None,
                  book_fetcher: Optional[Callable[[], Dict[str, Dict[str, float]]]] = fetch_book_tickers,
-                 depth_fetcher: Optional[Callable[[str], Dict[str, Any]]] = fetch_depth):
+                 depth_fetcher: Optional[Callable[[str], Dict[str, Any]]] = fetch_depth,
+                 market_caps: Optional[Callable[[], Dict[str, float]]] = None):
         # Both default to Binance; tests pass None to stay offline. Depth is checked only when book data loaded.
         self.book_fetcher, self.depth_fetcher = book_fetcher, depth_fetcher
+        self.market_caps = market_caps   # e.g. fetch_market_caps; None -> size uses 24h quote volume
         self.min_quote_volume, self.max_24h_move = min_quote_volume, max_24h_move
         self.shortlist, self.top_n, self.ttl = shortlist, top_n, ttl_seconds
         self.tickers_fetcher, self.klines_fetcher = tickers_fetcher, klines_fetcher
@@ -334,17 +369,33 @@ class MarketScanner:
         with ThreadPoolExecutor(max_workers=8) as pool:
             survivors = list(pool.map(enrich, survivors))
         scored = [r for r in survivors if r.get("factors")]
+        size_source = None
         if scored:
             zm = _z([r["factors"]["momentum"] for r in scored])
             z7 = _z([r["factors"]["r7"] for r in scored])
             zv = _z([math.log(r["quote_volume"]) for r in scored])
             za = _z([r["factors"]["atr_pct"] for r in scored])
             r21 = [r["factors"].get("r21", 0.0) for r in scored]
-            neg_size = [-math.log(r["quote_volume"]) for r in scored]
-            z21, zs = _z(r21), _z(neg_size)
+            caps = {}
+            if self.market_caps is not None:
+                try:
+                    caps = self.market_caps() or {}
+                except Exception:
+                    caps = {}
+            for r in scored:
+                r["market_cap"] = caps.get(r["base"])
+            with_cap = [r for r in scored if r["market_cap"]]
+            size_source = "market_cap" if len(with_cap) * 2 >= len(scored) else "quote_volume"
+            sized = with_cap if size_source == "market_cap" else scored
+            neg_size_sized = [-math.log(r["market_cap"] if size_source == "market_cap" else r["quote_volume"]) for r in sized]
+            size_z = dict(zip((r["symbol"] for r in sized), _z(neg_size_sized)))
+            size_rk = dict(zip((r["symbol"] for r in sized), _rank(neg_size_sized)))
+            z21 = _z(r21)
+            zs = [size_z.get(r["symbol"], 0.0) for r in scored]     # no market cap -> neutral size term
             w_mom, w_size = FACTOR_WEIGHTS["ltw_momentum"], FACTOR_WEIGHTS["ltw_size"]
-            for r, mr, sr in zip(scored, _rank(r21), _rank(neg_size)):
-                r["mom_rank"], r["size_rank"] = round(mr, 4), round(sr, 4)
+            for r, mr in zip(scored, _rank(r21)):
+                sr = size_rk.get(r["symbol"])
+                r["mom_rank"], r["size_rank"] = round(mr, 4), (None if sr is None else round(sr, 4))
             for r, a, b, c, d, e, g in zip(scored, zm, z7, zv, za, z21, zs):
                 f = r["factors"]
                 r["score"] = round(0.45 * a + 0.25 * b + 0.20 * c - 0.10 * d + w_mom * e + w_size * g, 4)
@@ -378,7 +429,8 @@ class MarketScanner:
                        "shortlist": self.shortlist, "top_n": self.top_n, "fallback": self.fallback,
                        "excluded_symbols": sorted(blocked), "max_spread": MAX_SPREAD,
                        "min_depth_usd": MIN_DEPTH_USD, "book_error": book_error,
-                       "factor_weights": dict(FACTOR_WEIGHTS)},
+                       "factor_weights": dict(FACTOR_WEIGHTS),
+                       "size_source": size_source},
             "method": __doc__.split("Workflow", 1)[1].split("This chooses", 1)[0].strip(),
         }
         with self._lock:

@@ -194,7 +194,7 @@ Order-flow inputs are passed neutral on daily bars rather than invented.
 6. **Score:** `0.45·z(M) + 0.25·z(r7) + 0.20·z(ln quote volume) − 0.10·z(ATR%) + W_MOM·z(r21) + W_SIZE·z(−ln quote volume)`
    * **Liu–Tsyvinski–Wu factors** are shown as columns on the Scanner page. Each is a cross-sectional percentile rank (0 = weakest, 1 = strongest):
      * `mom_rank` ranks the 3-week return `r21` (CMOM factor).
-     * `size_rank` ranks `−ln(24h quote volume)` (CSMB factor). Binance gives no market cap, so traded value stands in for size, and smaller coins rank higher.
+     * `size_rank` ranks `−ln(market cap)` (CSMB factor), so smaller coins rank higher. Market caps come from CoinGecko's public `/coins/markets` (top 500, cached 1 h, see §20.1). When fewer than half the scored coins have a cap, `−ln(24h quote volume)` stands in and `params.size_source` says `quote_volume`.
    * `FACTOR_WEIGHTS` sets **W_MOM = W_SIZE = 0**, so the ranking is unchanged until the Strategy Lab validates these factors (§6.6). A test pins both weights at 0.
 7. **Pick:** top 5 eligible. If none qualify (e.g. a broad bear market) the autopilot deliberately does not trade.
 
@@ -670,6 +670,7 @@ Neither point-in-time run has 100 out-of-sample entries, so neither passes.
 * **BTC trend gate (opt-in, `ZILLERS_BTC_GATE=1`):** blocks new longs while BTC's daily close is below its 50-day SMA.
   * It is off by default because it stops **all** new entries during a BTC downtrend.
   * On 2026-11-21 BTC closed at 58,952 against an SMA of 77,718.
+* **Macro event blackout (opt-in, `ZILLERS_MACRO_BLACKOUT=1`):** blocks new longs around US CPI, jobs-report and FOMC releases (§20.3).
 
 ### 16.3 Statistical jump model — `core/quant/jump_model.py` (Lab candidate "Jump-model bull regime")
 
@@ -762,3 +763,78 @@ The fleet reports its live coins and pause state through `work/runtime/fleet_con
 | Halt | Runs are refused while the emergency halt is engaged. A running job stops before its next LLM call. |
 | Endpoints | GET `/api/lab/discovery` returns status. POST `/api/lab/discovery/run`, `/schedule {enabled}` and `/remove {id}` need an admin session and CSRF. |
 | Cost | Most time goes to the LLM, about 20–60 s per idea on CPU. Backtests take about 6 s per 12 rules per 2 markets. |
+
+---
+
+## 20. Free terminal data sources (2026-11-28) — market cap, CFTC positioning, macro calendar, Portfolio Lab
+
+Source review: the quantleak.zip list of 61 free Bloomberg alternatives. It lists data sites and APIs, not trading strategies, and most of it covers stocks, bonds or options. These four fit a crypto spot terminal. Each uses a public source with no API key, and none of them adds a trade.
+
+### 20.1 Market-cap size factor — `desk/scanner.py`
+
+* `fetch_market_caps()` reads CoinGecko's `/coins/markets` (2 pages × 250, ordered by market cap) and maps ticker → USD market cap.
+  * When two coins share a ticker, the larger one wins.
+  * The map is cached for 1 hour. A failed refresh keeps the last good map.
+* The Scanner's `size_rank` (§5.1) now uses `−ln(market cap)`, the size definition in Liu, Tsyvinski & Wu. Each ranked row carries `market_cap`.
+* Fallback: when fewer than half the scored coins have a cap, the rank uses 24h quote volume instead, and `params.size_source` reports which one was used. A coin without a cap gets no rank and a neutral size term.
+* The weight stays **0**, so the ranking is unchanged until the Lab validates the factor.
+
+### 20.2 CME crypto futures positioning — `desk/cftc_positioning.py`, Markets page
+
+| Item | Detail |
+|---|---|
+| Source | CFTC Traders in Financial Futures, futures only (`publicreporting.cftc.gov`, dataset `gpe5-46if`). Positions as of Tuesday, published Friday. |
+| Contracts | CME Bitcoin (code 133741, 5 BTC per contract) and CME Ether (146021, 50 ETH). |
+| Per trader group | Dealers, asset managers, leveraged funds, other reportables, non-reportables. For each: `net = long − short` (spreads excluded), net as % of open interest, the 1-week change, and the 52-week percentile of net (0 = most short, 1 = most long) with a 52-week sparkline. |
+| Caching | 6 h. An outage serves the last good report marked STALE and retries after 5 minutes. |
+| Endpoint | GET `/api/positioning/cftc` |
+| Use | Analytics only. Leveraged funds are structurally net short CME crypto futures because of cash-and-carry basis trades, so their percentile against their own history says more than the sign. |
+
+### 20.3 US macro calendar and entry blackout — `desk/macro_calendar.py`
+
+* **Events:**
+  * US CPI (FRED release 10) and the jobs report (Employment Situation, FRED release 50). Dates come from FRED's public release calendar for this year and next. FRED lists times in US Central time; they are converted to UTC.
+  * FOMC rate decisions come from the Federal Reserve's meeting calendar: 14:00 US Eastern on the last day of each meeting. Meetings that span two months ("Jan/Feb") are handled, notation votes are skipped, and "+ projections" marks the meetings that publish the Summary of Economic Projections.
+  * BLS is not used: it refuses automated clients that do not send personal contact details.
+* **Caching:** `work/runtime/macro_calendar.json`, refreshed every 12 h in a background thread, so reading the calendar never waits on the network. A failed refresh keeps the last good calendar.
+* **Entry blackout:** `MacroEventFilter` in `quant/market_filters.py`. It is **off by default**; turn it on with `ZILLERS_MACRO_BLACKOUT=1`.
+  * It vetoes a new long from `ZILLERS_MACRO_BEFORE_MIN` (default 60) minutes before to `ZILLERS_MACRO_AFTER_MIN` (default 120) minutes after an event. The veto reason is `MACRO_EVENT: …`.
+  * It runs with the other market filters in RiskBot's pre-trade check, before the debate. It is veto-only: open positions keep their stops and targets, and manual orders are not affected.
+  * An unreadable calendar means no opinion, the same fail-open rule as the other market filters.
+* **Pages:**
+  * The Desk header shows a chip with the next event. It turns amber within 24 h and red inside the window, where it adds "ENTRIES PAUSED" when the blackout is on.
+  * The Markets page lists the upcoming events in your local time.
+* **Endpoint:** GET `/api/macro/calendar`.
+
+### 20.4 Portfolio Lab — `desk/portfolio_lab.py`, Lab page
+
+In the style of Portfolio Visualizer and testfol.io, adapted to crypto. It is research only.
+
+* **Data:** Binance daily candles for each asset's USDT pair (1 to 8 assets), aligned on the dates all assets share. Cash is USDT at 0%.
+* **Mixes:**
+  * Equal weight.
+  * Inverse volatility: share ∝ 1 / sd of 60-day daily log returns.
+  * Equal + trend: an asset whose 90-day return is ≤ 0 is held in cash instead. The switch is checked daily; this is the time-series momentum effect used as an on/off switch.
+  * Buy & hold of the starting mix, never rebalanced.
+  * BTC only, as the benchmark.
+* **Rebalancing:** never, weekly, monthly, quarterly, or a 5-point drift band.
+  * Weights are decided on a day's close from data up to that close and traded at that close; they earn returns from the next day.
+  * Every trade pays the fee per side on the notional traded.
+* **Metrics:** total return, CAGR, volatility, Sharpe, max drawdown, Calmar, rebalances, turnover per year, fees paid and final weights.
+* **Endpoint:** GET `/api/lab/portfolio?assets=BTC,ETH,SOL&rebalance=monthly&cash=0&fee_bps=10`, cached for 10 minutes.
+* **Result** on BTC/ETH/SOL over 1,000 days to 2026-11-27, monthly, 10 bp:
+
+  | Mix | Return | Max drawdown | Turnover per year |
+  |---|---|---|---|
+  | Equal weight | −31.7% | −64.4% | 1.05× (fees 0.3%) |
+  | Equal + trend | −28.1% | −47.3% | 13.5× (fees 3.5%) |
+  | BTC only | −5.3% | −53.0% | one buy |
+
+  These figures describe this history only; they do not predict future returns.
+
+### 20.5 Not adopted from the list
+
+* **Stock, filing, bond and options sources** (EDGAR, Koyfin, Cboe, OCC and similar): they have no crypto spot use.
+* **Keyed market-data APIs** (Alpha Vantage, Finnhub, Polygon, Twelve Data and others): Binance already supplies better crypto data without a key, and keys would have to live in `.env`.
+* **OpenBB:** a whole terminal, out of scope.
+* **Ken French and AQR factor files:** equity factors. The crypto analogues are the Scanner's momentum and size ranks.

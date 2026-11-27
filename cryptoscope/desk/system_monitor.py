@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import platform
+import shutil
 import socket
 import sys
 import threading
@@ -22,6 +23,19 @@ PING_TARGETS = (
     ("CoinGecko", "https://api.coingecko.com/api/v3/ping"),
 )
 BINANCE_TIME = "https://api.binance.com/api/v3/time"
+DISK_TTL = 60.0   # seconds between disk-usage refreshes
+DISK_WAIT = 2.0   # longest a request waits for a refresh before using the cached list
+DRIVE_FIXED = 3   # GetDriveTypeW: local hard disk / SSD
+
+
+def _fixed_mounts() -> List[tuple]:
+    """(mount, filesystem) for local fixed disks, without querying removable, CD-ROM or network volumes."""
+    if os.name == "nt":
+        import ctypes
+        drives = os.listdrives() if hasattr(os, "listdrives") else [f"{c}:\\" for c in "CDEFGHIJKLMNOPQRSTUVWXYZ"]
+        get_type = ctypes.windll.kernel32.GetDriveTypeW
+        return [(d, "") for d in drives if get_type(d) == DRIVE_FIXED]
+    return [(p.mountpoint, p.fstype) for p in psutil.disk_partitions(all=False) if p.fstype]
 
 
 def _http_rtt(url: str, timeout: float = 3.0) -> Dict[str, Any]:
@@ -62,24 +76,50 @@ class SystemMonitor:
         self._ping_cache: tuple[float, Dict[str, Any]] | None = None
         self._last_net: tuple[float, Any] | None = None
         self._history: Dict[str, List[Any]] = {}
+        self._disk_cache: tuple[float, List[Dict[str, Any]]] | None = None
+        self._disk_worker: Optional[threading.Thread] = None
         psutil.cpu_percent(interval=None)  # prime the counter
         self._proc = psutil.Process(os.getpid())
         self._proc.cpu_percent(interval=None)
+
+    # ---------------------------------------------------------- disks
+    def disks(self) -> List[Dict[str, Any]]:
+        """Fixed-disk usage, refreshed in a worker thread and cached for DISK_TTL seconds.
+
+        psutil.disk_partitions() asks Windows for every volume's details, including an empty or
+        stuck CD-ROM drive, and that call can block forever while holding the GIL, which froze the
+        whole dashboard. Here only fixed drives are listed (os.listdrives + GetDriveTypeW touch no
+        volume), usage comes from shutil.disk_usage (it releases the GIL), and a request waits at
+        most DISK_WAIT seconds; a slow drive only makes the disk list stale, never the page.
+        """
+        with self._lock:
+            fresh = self._disk_cache is not None and time.time() - self._disk_cache[0] < DISK_TTL
+            if fresh or (self._disk_worker is not None and self._disk_worker.is_alive()):
+                return list(self._disk_cache[1]) if self._disk_cache else []
+            worker = threading.Thread(target=self._refresh_disks, daemon=True, name="disk-usage")
+            self._disk_worker = worker
+            worker.start()
+        worker.join(DISK_WAIT)
+        with self._lock:
+            return list(self._disk_cache[1]) if self._disk_cache else []
+
+    def _refresh_disks(self) -> None:
+        rows = []
+        for mount, fs in _fixed_mounts():
+            try:
+                u = shutil.disk_usage(mount)
+            except OSError:
+                continue
+            rows.append({"mount": mount, "fs": fs, "total_gb": round(u.total / 1e9, 1),
+                         "used_gb": round(u.used / 1e9, 1), "percent": round(100 * u.used / u.total, 1) if u.total else 0.0})
+        with self._lock:
+            self._disk_cache = (time.time(), rows)
 
     # ---------------------------------------------------------- hardware
     def hardware(self) -> Dict[str, Any]:
         vm, sw = psutil.virtual_memory(), psutil.swap_memory()
         freq = psutil.cpu_freq()
-        disks = []
-        for part in psutil.disk_partitions(all=False):
-            if "cdrom" in part.opts or not part.fstype:
-                continue
-            try:
-                u = psutil.disk_usage(part.mountpoint)
-            except (PermissionError, OSError):
-                continue
-            disks.append({"mount": part.mountpoint, "fs": part.fstype, "total_gb": round(u.total / 1e9, 1),
-                          "used_gb": round(u.used / 1e9, 1), "percent": u.percent})
+        disks = self.disks()
         now, io = time.time(), psutil.net_io_counters()
         rates = {"sent_kbps": None, "recv_kbps": None}
         with self._lock:

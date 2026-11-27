@@ -104,6 +104,30 @@ class FundingFilter:
         return None
 
 
+class MacroEventFilter:
+    """No new longs around US CPI, jobs-report and FOMC releases (see cryptoscope/desk/macro_calendar.py).
+
+    Reads the cached calendar only, never the network, so it cannot slow the pipeline. An unreadable
+    calendar means no opinion. Veto-only: it never adds, enlarges or closes a trade.
+    """
+
+    def __init__(self, calendar: Any = None, clock: Callable[[], float] = time.time):
+        if calendar is None:
+            from cryptoscope.desk.macro_calendar import shared_calendar
+            calendar = shared_calendar()
+        self.calendar, self.clock = calendar, clock
+
+    def veto(self, symbol: str = "") -> Optional[str]:
+        from cryptoscope.desk.macro_calendar import describe
+        now = self.clock()
+        event = self.calendar.active_event(now)
+        if not event:
+            return None
+        before, after = self.calendar.window()
+        return (f"MACRO_EVENT: {describe(event, now)}; no new entries from {before} min before to {after} min "
+                f"after (ZILLERS_MACRO_BLACKOUT=0 disables).")
+
+
 def default_filters() -> Dict[str, Any]:
     """Filters the live fleet uses (each can be switched off by environment)."""
     out: Dict[str, Any] = {}
@@ -112,4 +136,7 @@ def default_filters() -> Dict[str, Any]:
         out["btc"] = BtcTrendGate()
     if os.environ.get("ZILLERS_FUNDING_FILTER", "1") != "0":
         out["funding"] = FundingFilter()
+    # OFF unless the operator opts in: pauses new entries around US CPI / jobs / FOMC releases.
+    if os.environ.get("ZILLERS_MACRO_BLACKOUT", "0") == "1":
+        out["macro"] = MacroEventFilter()
     return out

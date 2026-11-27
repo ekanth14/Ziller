@@ -132,6 +132,19 @@
       <span class="tools"><select id="ml-strat" title="Strategy whose entries the model filters"></select><button id="ml-run" class="btn">EVALUATE FILTER</button></span></div>
     <div id="ml-out" class="muted" style="font-size:12px">Trains a gradient-boosting model only on past trades of the chosen strategy (on the coin and interval above) to predict which new entries hit target before stop, then checks out-of-sample whether taking only the model's picks beats taking every entry.</div>
   </section>
+  <section class="panel" id="portfolio">
+    <div class="ph"><span><b>PORTFOLIO LAB</b> <em id="pf-meta">crypto mixes · periodic rebalancing · fees included · Portfolio Visualizer-style</em></span>
+      <span class="tools">
+        <input id="pf-assets" value="BTC,ETH,SOL" spellcheck="false" title="1-8 coins with a USDT pair, comma-separated" style="width:180px">
+        <select id="pf-rebalance" title="When to trade back to target weights"><option value="never">never</option><option value="weekly">weekly</option><option value="monthly" selected>monthly</option><option value="quarterly">quarterly</option><option value="band">5-pt drift band</option></select>
+        <select id="pf-cash" title="Share kept in USDT"><option value="0" selected>0% cash</option><option value="0.1">10% cash</option><option value="0.25">25% cash</option><option value="0.5">50% cash</option></select>
+        <select id="pf-fee"><option value="10" selected>10 bp/side</option><option value="7.5">7.5 bp (BNB)</option><option value="20">20 bp</option></select>
+        <button id="pf-run" class="btn primary sm">RUN</button>
+      </span></div>
+    <div id="pf-chart" style="height:260px;margin-top:6px"></div>
+    <div class="tbl-wrap"><table id="pf-tbl" class="tbl"></table></div>
+    <details class="how"><summary>How it works</summary><pre class="method" id="pf-method"></pre></details>
+  </section>
   <section class="panel half">
     <div class="ph"><span><b>FORMULAS</b></span></div>
     <pre class="method" id="method"></pre>
@@ -153,5 +166,6 @@
 <script src="/assets/lightweight-charts.standalone.production.js"></script>
 <script src="/lab.js"></script>
 <script src="/lab-discovery.js"></script>
+<script src="/portfolio-lab.js"></script>
 </body>
 </html>
