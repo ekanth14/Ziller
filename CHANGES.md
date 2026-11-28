@@ -4,12 +4,19 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 113 · Fix 41 · Modification 14 · Deletion 22 · Docs 43 · Security 2 · Test 3
+Totals: Upgrade 113 · Fix 42 · Modification 14 · Deletion 23 · Docs 44 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-11-28 (Saturday)
 
+- **13:26 IST** · **Fix + Deletion** · fix: sidecar no longer fails START ALL beside Ollama; replace CoinGecko with CoinPaprika (`7ef229b`, Ekanth B S)
+  - Files: +3 added · ~21 modified · −3 deleted
+  - Deleted: `cryptoscope/market_data/coingecko.py`, `cryptoscope/market_data/coingecko_gate.py`, `tests/test_coingecko_gate.py`
+  - Added: `cryptoscope/market_data/coin_listings.py`, `cryptoscope/market_data/coin_markets.py`, `tests/test_coin_markets.py`
+  - Details: THX-02 + Laya sidecar The Arc iGPU shares ~16 GB with Windows (~3 GB) and Ollama's debate model (qwen3:8b, 6.3 GB), so THX-02 (~9 GB) ran out of GPU memory at START ALL. THX-02 now defaults to the CPU; Laya stays on the GPU. ZILLERS_SIDECAR_DEVICE_THX02=xpu puts it back on the GPU when Ollama is not in use. A GPU load that falls back to the CPU frees the failed attempt's memory and is reported as a note, not an error. START ALL had treated the transient error as a failed check. START ALL shows which device each model loaded on. Coin market data: CoinGecko -> CoinPaprika (CoinLore fallback), bo
+- **10:17 IST** · **Docs** · docs: update CHANGES.md (`23e0605`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **10:17 IST** · **Upgrade** · feat(risk): paper test mode, paper capital, learning guard, controllers and edge/meme sizing (`2321d7b`, Ekanth B S)
   - Files: +19 added · ~20 modified · −0 deleted
   - Added: `core/quant/formulas_extra.py`, `cryptoscope/desk/bias_check.py`, `cryptoscope/desk/india_tax.py`, `cryptoscope/desk/meme_coins.py`, `cryptoscope/execution/controllers.py`, `cryptoscope/execution/paper_capital.py`, `cryptoscope/execution/paper_test_mode.py`, `cryptoscope/learning/__init__.py` … and 11 more
