@@ -4,12 +4,18 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 111 · Fix 40 · Modification 14 · Deletion 21 · Docs 42 · Security 2 · Test 3
+Totals: Upgrade 112 · Fix 40 · Modification 14 · Deletion 21 · Docs 43 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-11-28 (Saturday)
 
+- **09:57 IST** · **Upgrade** · feat(models): run THX-02 and Laya on the Intel Arc GPU (PyTorch XPU in WSL) (`79735ad`, Ekanth B S)
+  - Files: +1 added · ~3 modified · −0 deleted
+  - Added: `tests/test_sidecar_device.py`
+  - Details: The decision-model sidecar now picks its device per model: ZILLERS_SIDECAR_DEVICE[_<MODEL>] = auto (default: Arc GPU via torch.xpu when visible, else CPU), xpu or cpu. A failed GPU load retries on the CPU and /health reports the device. Intel's ~4 GB single-allocation cap is relaxed (THX-02 needs more), and a GPU model runs one warm-up decision before it reports loaded, so kernel compilation (~10 s) never lands on a live trade. Measured on the Arc 140T in WSL, warm decision: Laya 0.64 s -> 0.21 s, THX-02 5.5 s -> 1.2 s; a full assessment ~6.2 s -> ~1.5 s, same answers within bf16 rounding. .ve
+- **04:48 IST** · **Docs** · docs: update CHANGES.md (`9c1c86d`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **04:48 IST** · **Upgrade** · feat(data): market-cap size rank, CFTC positioning, macro calendar, Portfolio Lab; fix System page freeze (`8b65593`, Ekanth B S)
   - Files: +10 added · ~11 modified · −0 deleted
   - Added: `cryptoscope/dashboard/static/macro.js`, `cryptoscope/dashboard/static/portfolio-lab.js`, `cryptoscope/dashboard/static/positioning.js`, `cryptoscope/desk/cftc_positioning.py`, `cryptoscope/desk/macro_calendar.py`, `cryptoscope/desk/portfolio_lab.py`, `tests/test_cftc_positioning.py`, `tests/test_macro_calendar.py` … and 2 more
