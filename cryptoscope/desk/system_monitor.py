@@ -23,6 +23,16 @@ PING_TARGETS = (
     ("CoinGecko", "https://api.coingecko.com/api/v3/ping"),
 )
 BINANCE_TIME = "https://api.binance.com/api/v3/time"
+# CoinGecko's free tier rate-limits per IP; the System page polls every few seconds, and a 5 s probe used
+# to eat the allowance the analysts and the Markets page need. Probe it at most every 5 minutes.
+SLOW_PROBES = {"CoinGecko": 300.0}
+
+
+def _gecko_backoff() -> float:
+    from cryptoscope.market_data.coingecko_gate import backoff_remaining
+    return backoff_remaining()
+
+
 DISK_TTL = 60.0   # seconds between disk-usage refreshes
 DISK_WAIT = 2.0   # longest a request waits for a refresh before using the cached list
 DRIVE_FIXED = 3   # GetDriveTypeW: local hard disk / SSD
@@ -76,6 +86,7 @@ class SystemMonitor:
         self._ping_cache: tuple[float, Dict[str, Any]] | None = None
         self._last_net: tuple[float, Any] | None = None
         self._history: Dict[str, List[Any]] = {}
+        self._slow_cache: Dict[str, tuple] = {}
         self._disk_cache: tuple[float, List[Dict[str, Any]]] | None = None
         self._disk_worker: Optional[threading.Thread] = None
         psutil.cpu_percent(interval=None)  # prime the counter
@@ -170,11 +181,26 @@ class SystemMonitor:
             results[name] = _http_rtt(url)
 
         for name, url in self.targets:
+            if name in SLOW_PROBES:          # rate-limited host: probe rarely, never during a 429 back-off
+                with self._lock:
+                    hit = self._slow_cache.get(name)
+                if hit and now - hit[0] < SLOW_PROBES[name]:
+                    results[name] = hit[1]
+                    continue
+                if _gecko_backoff() > 0:
+                    results[name] = {**(hit[1] if hit else {"ok": None, "status": None, "ms": None}),
+                                     "note": "CoinGecko rate-limit back-off: not probed"}
+                    continue
             th = threading.Thread(target=run, args=(name, url), daemon=True)
             th.start()
             threads.append(th)
         for th in threads:
             th.join(4.0)
+        with self._lock:
+            for name in SLOW_PROBES:
+                r = results.get(name)
+                if r is not None and "note" not in r and (name not in self._slow_cache or self._slow_cache[name][1] is not r):
+                    self._slow_cache[name] = (now, r)
         rows = [{"name": n, "url": u, **results.get(n, {"ok": False, "ms": None, "error": "Timeout"})} for n, u in self.targets]
         snap = {"targets": rows, "clock_offset_ms": _clock_offset_ms(), "measured_at": now}
         with self._lock:

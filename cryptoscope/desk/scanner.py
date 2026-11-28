@@ -20,8 +20,8 @@ Workflow
                 Liu-Tsyvinski-Wu factors, shown as cross-sectional ranks (0 = weakest, 1 = strongest):
                 mom_rank  = rank of the 3-week return r21 (their CMOM factor: winners keep winning);
                 size_rank = rank of -log market cap (their CSMB factor: small coins earn more).
-                            Market caps come from CoinGecko's public /coins/markets (top 500, cached
-                            1 h); when fewer than half the scored coins have one, -log 24h quote volume
+                            Market caps come from CoinGecko's public /coins/markets (top 500, shared
+                            snapshot refreshed at most hourly); when fewer than half the scored coins have one, -log 24h quote volume
                             stands in for size and params.size_source says so.
                 W_MOM = W_SIZE = 0 until the Strategy Lab validates them: they are columns, not ranking.
 7. Pick      - up to `top_n` (default 10, the fleet's maximum), filled tier by tier:
@@ -203,35 +203,15 @@ MIN_ATR1H = 0.0025 # 0.25%/h: a 0.5-1% target is reachable within a few hours
 MAX_ATR1H = 0.03     # above 3%/h, ordinary noise hits a 0.5-1% stop most of the time
 
 
-COINGECKO_MARKETS = "https://api.coingecko.com/api/v3/coins/markets"
-_caps_cache: Dict[str, Any] = {"at": 0.0, "caps": {}}
-_caps_lock = threading.Lock()
+def fetch_market_caps() -> Dict[str, float]:
+    """{BASE_SYMBOL: market cap in USD} for CoinGecko's top 500 coins.
 
-
-def fetch_market_caps(pages: int = 2, ttl: float = 3600.0) -> Dict[str, float]:
-    """{BASE_SYMBOL: market cap in USD} for CoinGecko's top 250 * pages coins, cached for `ttl` seconds.
-
-    When two coins share a ticker, the larger one (listed first) wins. A failed refresh keeps the last
-    good map, so a CoinGecko outage only makes the size column stale.
+    Read from the process-wide snapshot in cryptoscope/market_data/coingecko_gate.py (refreshed at most
+    hourly, kept on disk, shared with the fundamental analyst, rate-limited with every other CoinGecko
+    call). When two coins share a ticker, the larger one wins. An outage keeps the last good map.
     """
-    with _caps_lock:
-        if _caps_cache["caps"] and time.time() - _caps_cache["at"] < ttl:
-            return dict(_caps_cache["caps"])
-    caps: Dict[str, float] = {}
-    try:
-        for page in range(1, pages + 1):
-            rows = _get(f"{COINGECKO_MARKETS}?vs_currency=usd&order=market_cap_desc&per_page=250&page={page}", timeout=15)
-            for row in rows:
-                sym, cap = str(row.get("symbol") or "").upper(), row.get("market_cap")
-                if sym and cap and sym not in caps:
-                    caps[sym] = float(cap)
-    except Exception:
-        if not caps:
-            with _caps_lock:
-                return dict(_caps_cache["caps"])
-    with _caps_lock:
-        _caps_cache.update(at=time.time(), caps=caps)
-    return dict(caps)
+    from cryptoscope.market_data.coingecko_gate import snapshot
+    return snapshot().caps()
 
 
 # Liu-Tsyvinski-Wu momentum and size factor weights in the score. Zero until the Strategy Lab's

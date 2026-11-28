@@ -50,22 +50,14 @@ def test_size_falls_back_to_volume_when_caps_are_missing_or_fail():
     assert {x["symbol"]: x["size_rank"] for x in r["ranked"]}["DDDUSDT"] is None
 
 
-def test_fetch_market_caps_keeps_largest_duplicate_and_last_good_map(monkeypatch):
-    calls = []
+def test_fetch_market_caps_reads_the_shared_coingecko_snapshot(monkeypatch):
+    from cryptoscope.market_data import coingecko_gate as gate
 
-    def fake_get(url, timeout=10):
-        calls.append(url)
-        if "page=1" in url:
-            return [{"symbol": "abc", "market_cap": 9e9}, {"symbol": "abc", "market_cap": 1e6}, {"symbol": "x", "market_cap": None}]
-        return [{"symbol": "def", "market_cap": 2e9}]
-    monkeypatch.setattr(sc_mod, "_get", fake_get)
-    monkeypatch.setitem(sc_mod._caps_cache, "at", 0.0)
-    monkeypatch.setitem(sc_mod._caps_cache, "caps", {})
-    assert sc_mod.fetch_market_caps() == {"ABC": 9e9, "DEF": 2e9}
-    assert sc_mod.fetch_market_caps() == {"ABC": 9e9, "DEF": 2e9} and len(calls) == 2   # cached
-    monkeypatch.setitem(sc_mod._caps_cache, "at", 0.0)
-    monkeypatch.setattr(sc_mod, "_get", lambda url, timeout=10: (_ for _ in ()).throw(TimeoutError()))
-    assert sc_mod.fetch_market_caps() == {"ABC": 9e9, "DEF": 2e9}                       # outage keeps last good map
+    class Snap:
+        def caps(self):
+            return {"ABC": 9e9}
+    monkeypatch.setattr(gate, "snapshot", lambda: Snap())
+    assert sc_mod.fetch_market_caps() == {"ABC": 9e9}
 
 
 def test_rank_is_percentile_with_ties():

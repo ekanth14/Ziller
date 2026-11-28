@@ -114,10 +114,10 @@ class CoinGeckoService:
         if self.api_key:
             headers["x-cg-demo-api-key"] = self.api_key
 
-        req = Request(url, headers=headers)
         try:
-            with urlopen(req, timeout=7.0) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            # Shared rate limit and 429 back-off with every other CoinGecko caller (market_data/coingecko_gate.py).
+            from cryptoscope.market_data.coingecko_gate import gecko_get
+            data = json.loads(gecko_get(url, timeout=7.0, headers=headers, opener=urlopen).decode("utf-8"))
             if isinstance(data, list):
                 parsed = []
                 for row in data:
