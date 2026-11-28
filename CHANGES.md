@@ -4,12 +4,23 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 112 · Fix 40 · Modification 14 · Deletion 21 · Docs 43 · Security 2 · Test 3
+Totals: Upgrade 113 · Fix 41 · Modification 14 · Deletion 22 · Docs 43 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-11-28 (Saturday)
 
+- **10:17 IST** · **Upgrade** · feat(risk): paper test mode, paper capital, learning guard, controllers and edge/meme sizing (`2321d7b`, Ekanth B S)
+  - Files: +19 added · ~20 modified · −0 deleted
+  - Added: `core/quant/formulas_extra.py`, `cryptoscope/desk/bias_check.py`, `cryptoscope/desk/india_tax.py`, `cryptoscope/desk/meme_coins.py`, `cryptoscope/execution/controllers.py`, `cryptoscope/execution/paper_capital.py`, `cryptoscope/execution/paper_test_mode.py`, `cryptoscope/learning/__init__.py` … and 11 more
+  - Details: One commit for the risk-layer work these pieces share; each depends on the RiskBot changes below. Paper test mode (execution/paper_test_mode.py, `python -m cryptoscope.execution.paper_capital --test-mode on`): PAPER only. Lifts entry caps, market filters, protections, loss breakers and debate vetoes, and sizes one position per coin at 1/N of the account. Each trade's stop, the kill switch and the LIVE lock stay. TESTNET and LIVE are unchanged. Paper capital (execution/paper_capital.py): the account is set in INR or USDT and frozen at the day's rate, with operator limits and maker/taker cost op
+- **10:10 IST** · **Fix** · fix(data): one shared CoinGecko rate limit and market snapshot (START ALL analyst warning) (`97180d2`, Ekanth B S)
+  - Files: +3 added · ~4 modified · −0 deleted
+  - Added: `cryptoscope/agents/analyst_team.py`, `cryptoscope/market_data/coingecko_gate.py`, `tests/test_coingecko_gate.py`
+  - Details: CoinGecko's free tier rate-limits per IP, and the scanner's size factor, the Markets page, the fundamental analyst and the System page's ping all called it on their own, so START ALL hit 429s and reported the analysts as needing attention. market_data/coingecko_gate.py: gecko_get() spaces every call (ZILLERS_COINGECKO_MIN_GAP_S, default 2.5 s), honours 429 Retry-After with a shared back-off (max 300 s) and sends COINGECKO_API_KEY as the demo key; MarketSnapshot keeps the top-500 /coins/markets rows, refreshed at most hourly, persisted to work/runtime/coingecko_markets.json, last good copy kept
+- **09:57 IST** · **Deletion** · docs: update CHANGES.md (`28f4290`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −1 deleted
+  - Deleted: `cryptoscope/backtesting/legacy_audit.py`
 - **09:57 IST** · **Upgrade** · feat(models): run THX-02 and Laya on the Intel Arc GPU (PyTorch XPU in WSL) (`79735ad`, Ekanth B S)
   - Files: +1 added · ~3 modified · −0 deleted
   - Added: `tests/test_sidecar_device.py`
