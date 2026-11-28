@@ -274,6 +274,8 @@ class SidecarManager:
         settings = {"ZILLERS_SIDECAR_TOKEN": token, "ZILLERS_SIDECAR_PORT": str(self.port),
                     "ZILLERS_MODELS_DIR": self.WSL_MODELS if self.wsl else str(self.models_dir),
                     "ZILLERS_SIDECAR_MODELS": ",".join(n for n, ok in inst["weights"].items() if ok)}
+        # device choice (auto / xpu / cpu, optionally per model): models_sidecar/server.py pick_device
+        settings.update({k: v for k, v in os.environ.items() if k.upper().startswith("ZILLERS_SIDECAR_DEVICE")})
         env.update(settings)
         if self.wsl:
             env["WSLENV"] = ":".join([*(x for x in env.get("WSLENV", "").split(":") if x), *settings])

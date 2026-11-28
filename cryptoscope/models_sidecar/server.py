@@ -10,6 +10,9 @@ Environment
     ZILLERS_MODELS_DIR      default work/models (weights downloaded by scripts/download_decision_models.py)
     ZILLERS_SIDECAR_MODELS  default "thx02,laya"
     ZILLERS_SIDECAR_PRELOAD "1" loads every model at start-up instead of on first use
+    ZILLERS_SIDECAR_DEVICE  "auto" (default: Intel Arc GPU via PyTorch XPU when visible, else CPU), "xpu" or "cpu";
+                            ZILLERS_SIDECAR_DEVICE_THX02 / _LAYA override one model. Measured on the Arc 140T in WSL,
+                            warm decision: Laya 0.64 s CPU -> 0.21 s GPU, THX-02 5.5 s CPU -> 1.2 s GPU.
 
 API
     GET  /health  -> {"models": {name: {loaded, loading, error, load_s}}}
@@ -38,15 +41,38 @@ HOST = "127.0.0.1"
 MAX_BODY = 64 * 1024
 
 
+def pick_device(name: str = "") -> str:
+    """Where a model runs: ZILLERS_SIDECAR_DEVICE_<NAME> or ZILLERS_SIDECAR_DEVICE ("auto", "xpu" or "cpu").
+
+    auto = the Intel Arc GPU through PyTorch XPU when torch.xpu sees one (WSL needs Intel's GPU runtime:
+    intel-opencl-icd, libze-intel-gpu1, libze1), otherwise the CPU. The Intel NPU is not visible inside WSL.
+    """
+    want = (os.environ.get(f"ZILLERS_SIDECAR_DEVICE_{name.upper()}") or os.environ.get("ZILLERS_SIDECAR_DEVICE")
+            or "auto").strip().lower()
+    if want == "cpu":
+        return "cpu"
+    try:
+        import torch
+        has_xpu = hasattr(torch, "xpu") and torch.xpu.is_available()
+    except Exception:  # noqa: BLE001 - no torch / broken driver: CPU
+        has_xpu = False
+    return "xpu" if has_xpu and want in ("auto", "xpu", "gpu") else "cpu"
+
+
+DEVICES: dict = {}   # model name -> device it was loaded on (reported by /health)
+
+
 def _load_thx02():
     from thx02 import THX02
-    return THX02.load(str(MODELS_DIR / "thx02"), device="cpu")
+    DEVICES["thx02"] = dev = pick_device("thx02")
+    return THX02.load(str(MODELS_DIR / "thx02"), device=dev)
 
 
 def _load_laya():
     import laya
+    DEVICES["laya"] = dev = pick_device("laya")
     # typed-decisions is the checkpoint fine-tuned for noul/score/choice questions (card: 0.766 vs 0.362 base)
-    return laya.load(str(MODELS_DIR / "laya"), device="cpu", subfolder="typed-decisions")
+    return laya.load(str(MODELS_DIR / "laya"), device=dev, subfolder="typed-decisions")
 
 
 def _ask_thx02(model, state, questions):
@@ -77,11 +103,20 @@ class Slot:
             if self.model is None:
                 self.loading, t0 = True, time.time()
                 try:
-                    self.model = LOADERS[self.name][0]()
-                    self.error = None
+                    model = LOADERS[self.name][0]()
+                    _warm_up(self.name, model)
+                    self.model, self.error = model, None
                 except Exception as exc:  # report, do not crash the server
                     self.error = f"{type(exc).__name__}: {exc}"[:300]
                     traceback.print_exc()
+                    if DEVICES.get(self.name) == "xpu":      # GPU load failed (memory, driver): retry on the CPU
+                        os.environ[f"ZILLERS_SIDECAR_DEVICE_{self.name.upper()}"] = "cpu"
+                        try:
+                            self.model = LOADERS[self.name][0]()
+                            self.error = f"GPU load failed, running on CPU ({self.error})"[:300]
+                        except Exception as exc2:  # noqa: BLE001
+                            self.error = f"{type(exc2).__name__}: {exc2}"[:300]
+                            traceback.print_exc()
                 finally:
                     self.loading, self.load_s = False, round(time.time() - t0, 1)
         if self.model is None:
@@ -96,7 +131,8 @@ class Slot:
             return {"answers": answers, "latency_ms": round((time.time() - t0) * 1000, 1)}
 
     def health(self):
-        return {"loaded": self.model is not None, "loading": self.loading, "error": self.error, "load_s": self.load_s}
+        return {"loaded": self.model is not None, "loading": self.loading, "error": self.error, "load_s": self.load_s,
+                "device": DEVICES.get(self.name)}
 
 
 def make_handler(slots, token):
@@ -163,6 +199,10 @@ def main():
     # THX-02 loads in float32 on CPU unless told otherwise: 4.5 B params x 4 bytes ~ 18 GB, more than
     # WSL's default memory. bfloat16 halves that (~9 GB), as the THX-02 card's CPU figures assume.
     os.environ.setdefault("THX02_CPU_DTYPE", "bfloat16")
+    # Intel GPUs cap one allocation at ~4 GB unless relaxed; THX-02 needs larger buffers on the Arc iGPU. Must be set
+    # before torch initialises Level Zero. (Under WSL the driver cannot report free memory, so a real out-of-memory
+    # shows up as "doesn't support querying the available free memory"; Slot.get then falls back to the CPU.)
+    os.environ.setdefault("UR_L0_ENABLE_RELAXED_ALLOCATION_LIMITS", "1")
     try:
         import torch
         torch.set_num_threads(max(1, min(8, (os.cpu_count() or 4) - 2)))
@@ -176,6 +216,27 @@ def main():
     httpd = ThreadingHTTPServer((HOST, port), make_handler(slots, token))
     print(f"zillers decision-model sidecar on http://{HOST}:{port} models={names}", flush=True)
     httpd.serve_forever()
+
+
+WARM_UP_QUESTIONS = {
+    "take": {"type": "noul", "instructions": "Warm-up request: will the price reach the target before the stop?",
+             "criteria": {"true": "Yes: target is hit first", "false": "No: stop is hit first or time runs out"}},
+    "quality": {"type": "score", "instructions": "Warm-up request: rate this setup.",
+                "criteria": ["very poor", "poor", "average", "good", "excellent"]},
+}
+WARM_UP_STATE = ("Warm-up request, not a trade. Symbol BTCUSDT, direction BUY, entry 100000, stop 98000, target 104000, "
+                 "horizon 4 hours, trend up, RSI 55, ATR 1.2 percent, volume 1.1x average.")
+
+
+def _warm_up(name, model):
+    """One throw-away decision before a GPU model reports loaded: its first call compiles kernels (~10 s), which
+    would otherwise land on the first live trade. Failures are ignored (the model still works, just slower once)."""
+    if DEVICES.get(name) != "xpu":
+        return
+    try:
+        LOADERS[name][1](model, WARM_UP_STATE, WARM_UP_QUESTIONS)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
 
 
 def _safe(fn):

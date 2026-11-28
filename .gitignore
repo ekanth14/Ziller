@@ -8,6 +8,7 @@ env/
 venv/
 .venv/
 .venv-models/
+.venv-accel/
 ENV/
 
 # Databases & Backups (Rule 9: Non-negotiable)
