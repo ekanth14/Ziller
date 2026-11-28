@@ -20,8 +20,8 @@ Workflow
                 Liu-Tsyvinski-Wu factors, shown as cross-sectional ranks (0 = weakest, 1 = strongest):
                 mom_rank  = rank of the 3-week return r21 (their CMOM factor: winners keep winning);
                 size_rank = rank of -log market cap (their CSMB factor: small coins earn more).
-                            Market caps come from CoinGecko's public /coins/markets (top 500, shared
-                            snapshot refreshed at most hourly); when fewer than half the scored coins have one, -log 24h quote volume
+                            Market caps come from the shared coin-market snapshot (CoinPaprika top 2,000,
+                            CoinLore fallback; refreshed at most every 15 min); when fewer than half the scored coins have one, -log 24h quote volume
                             stands in for size and params.size_source says so.
                 W_MOM = W_SIZE = 0 until the Strategy Lab validates them: they are columns, not ranking.
 7. Pick      - up to `top_n` (default 10, the fleet's maximum), filled tier by tier:
@@ -204,13 +204,14 @@ MAX_ATR1H = 0.03     # above 3%/h, ordinary noise hits a 0.5-1% stop most of the
 
 
 def fetch_market_caps() -> Dict[str, float]:
-    """{BASE_SYMBOL: market cap in USD} for CoinGecko's top 500 coins.
+    """{BASE_SYMBOL: market cap in USD} for the top 2,000 coins.
 
-    Read from the process-wide snapshot in cryptoscope/market_data/coingecko_gate.py (refreshed at most
-    hourly, kept on disk, shared with the fundamental analyst, rate-limited with every other CoinGecko
-    call). When two coins share a ticker, the larger one wins. An outage keeps the last good map.
+    Read from the process-wide snapshot in cryptoscope/market_data/coin_markets.py (CoinPaprika, CoinLore
+    fallback; free, no key; refreshed at most every 15 minutes, kept on disk, shared with the fundamental
+    analyst and the Markets page). When two coins share a ticker, the larger one wins. An outage keeps the
+    last good map.
     """
-    from cryptoscope.market_data.coingecko_gate import snapshot
+    from cryptoscope.market_data.coin_markets import snapshot
     return snapshot().caps()
 
 

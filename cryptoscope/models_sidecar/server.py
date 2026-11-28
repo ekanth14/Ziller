@@ -10,9 +10,10 @@ Environment
     ZILLERS_MODELS_DIR      default work/models (weights downloaded by scripts/download_decision_models.py)
     ZILLERS_SIDECAR_MODELS  default "thx02,laya"
     ZILLERS_SIDECAR_PRELOAD "1" loads every model at start-up instead of on first use
-    ZILLERS_SIDECAR_DEVICE  "auto" (default: Intel Arc GPU via PyTorch XPU when visible, else CPU), "xpu" or "cpu";
-                            ZILLERS_SIDECAR_DEVICE_THX02 / _LAYA override one model. Measured on the Arc 140T in WSL,
-                            warm decision: Laya 0.64 s CPU -> 0.21 s GPU, THX-02 5.5 s CPU -> 1.2 s GPU.
+    ZILLERS_SIDECAR_DEVICE  "auto" (Intel Arc GPU via PyTorch XPU when visible, else CPU), "xpu" or "cpu";
+                            ZILLERS_SIDECAR_DEVICE_THX02 / _LAYA override one model. Defaults: Laya auto, THX-02 cpu
+                            (it does not fit on the GPU beside Ollama's debate model; see DEFAULT_DEVICE). Measured on
+                            the Arc 140T in WSL, warm decision: Laya 0.64 s CPU -> 0.21 s GPU, THX-02 5.5 s -> 1.2 s.
 
 API
     GET  /health  -> {"models": {name: {loaded, loading, error, load_s}}}
@@ -41,14 +42,21 @@ HOST = "127.0.0.1"
 MAX_BODY = 64 * 1024
 
 
+# The Arc 140T shares ~16 GB with Windows (~3 GB) and Ollama's fleet debate model (qwen3:8b, 6.3 GB, always loaded
+# while the fleet runs). Laya (~1 GB) fits beside them; THX-02 (~9 GB in bfloat16) does not, so it stays on the CPU
+# unless ZILLERS_SIDECAR_DEVICE_THX02=xpu (4.7x faster when Ollama is not using the GPU).
+DEFAULT_DEVICE = {"thx02": "cpu"}
+
+
 def pick_device(name: str = "") -> str:
     """Where a model runs: ZILLERS_SIDECAR_DEVICE_<NAME> or ZILLERS_SIDECAR_DEVICE ("auto", "xpu" or "cpu").
 
     auto = the Intel Arc GPU through PyTorch XPU when torch.xpu sees one (WSL needs Intel's GPU runtime:
     intel-opencl-icd, libze-intel-gpu1, libze1), otherwise the CPU. The Intel NPU is not visible inside WSL.
+    A per-model variable wins over the global one, which wins over DEFAULT_DEVICE.
     """
     want = (os.environ.get(f"ZILLERS_SIDECAR_DEVICE_{name.upper()}") or os.environ.get("ZILLERS_SIDECAR_DEVICE")
-            or "auto").strip().lower()
+            or DEFAULT_DEVICE.get(name, "auto")).strip().lower()
     if want == "cpu":
         return "cpu"
     try:
@@ -92,7 +100,7 @@ class Slot:
     """One model: loaded once, used by one request at a time (neither runtime is documented thread-safe)."""
 
     def __init__(self, name):
-        self.name, self.model, self.error, self.load_s = name, None, None, None
+        self.name, self.model, self.error, self.load_s, self.note = name, None, None, None, None
         self.loading = False
         self._load_lock, self._use_lock = threading.Lock(), threading.Lock()
 
@@ -107,13 +115,24 @@ class Slot:
                     _warm_up(self.name, model)
                     self.model, self.error = model, None
                 except Exception as exc:  # report, do not crash the server
-                    self.error = f"{type(exc).__name__}: {exc}"[:300]
+                    first = f"{type(exc).__name__}: {exc}"[:300]
                     traceback.print_exc()
-                    if DEVICES.get(self.name) == "xpu":      # GPU load failed (memory, driver): retry on the CPU
+                    if DEVICES.get(self.name) != "xpu":
+                        self.error = first
+                    else:
+                        # GPU load failed. On the Arc iGPU that is almost always memory: the GPU shares ~16 GB with
+                        # Windows and Ollama's debate model (qwen3:8b ~6.3 GB), and THX-02 needs ~9 GB. Free what the
+                        # failed attempt holds and run this model on the CPU instead. A fallback is not an error:
+                        # the model works, so /health reports it as a note.
+                        del exc
+                        _free_gpu()
                         os.environ[f"ZILLERS_SIDECAR_DEVICE_{self.name.upper()}"] = "cpu"
                         try:
                             self.model = LOADERS[self.name][0]()
-                            self.error = f"GPU load failed, running on CPU ({self.error})"[:300]
+                            self.error = None
+                            self.note = ("GPU memory full (shared with Windows and Ollama), running on CPU"
+                                         if "free memory" in first or "MEMORY" in first.upper() else
+                                         f"GPU load failed, running on CPU ({first})")[:300]
                         except Exception as exc2:  # noqa: BLE001
                             self.error = f"{type(exc2).__name__}: {exc2}"[:300]
                             traceback.print_exc()
@@ -132,7 +151,7 @@ class Slot:
 
     def health(self):
         return {"loaded": self.model is not None, "loading": self.loading, "error": self.error, "load_s": self.load_s,
-                "device": DEVICES.get(self.name)}
+                "device": DEVICES.get(self.name), "note": self.note}
 
 
 def make_handler(slots, token):
@@ -226,6 +245,17 @@ WARM_UP_QUESTIONS = {
 }
 WARM_UP_STATE = ("Warm-up request, not a trade. Symbol BTCUSDT, direction BUY, entry 100000, stop 98000, target 104000, "
                  "horizon 4 hours, trend up, RSI 55, ATR 1.2 percent, volume 1.1x average.")
+
+
+def _free_gpu():
+    """Release GPU memory a failed load left behind (its tensors stay referenced until collected)."""
+    import gc
+    gc.collect()
+    try:
+        import torch
+        torch.xpu.empty_cache()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _warm_up(name, model):

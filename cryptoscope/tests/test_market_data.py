@@ -12,7 +12,7 @@ from cryptoscope.market_data.aggregator import MarketDataAggregator
 from cryptoscope.market_data.candle_store import CandleStore
 from cryptoscope.market_data.binance_feed import BinanceFeed
 from cryptoscope.market_data.kraken_feed import KrakenFeed
-from cryptoscope.market_data.coingecko import CoinGeckoService
+from cryptoscope.market_data.coin_listings import CoinListingsService
 
 
 class MarketDataAggregatorTests(unittest.TestCase):
@@ -253,11 +253,11 @@ class CandleStoreTests(unittest.TestCase):
         self.assertEqual(loaded[1]["close"], 50150.0)
 
 
-class CoinGeckoServiceTests(unittest.TestCase):
+class CoinListingsServiceTests(unittest.TestCase):
     def test_connection_status_tracks_metadata_provenance_and_expiry(self):
-        cg = CoinGeckoService()
+        cg = CoinListingsService()
         self.assertEqual(cg.connection_status()['state'], 'offline')
-        cg.cached_listings = [{'source': 'coingecko'}]
+        cg.cached_listings = [{'source': 'coinpaprika'}]
         cg.last_fetch = time.time()
         self.assertEqual(cg.connection_status()['state'], 'connected')
         cg.last_fetch -= cg.CACHE_TTL_SECONDS + 1
@@ -267,44 +267,29 @@ class CoinGeckoServiceTests(unittest.TestCase):
         self.assertEqual(cg.connection_status()['state'], 'offline')
 
     def test_cached_listings_and_schema(self):
-        cg = CoinGeckoService()
-        mock_data = [
-            {
-                "id": "bitcoin",
-                "symbol": "btc",
-                "name": "Bitcoin",
-                "image": "https://assets.coingecko.com/coins/images/1/large/bitcoin.png",
-                "current_price": 68500.0,
-                "market_cap": 1350000000000.0,
-                "market_cap_rank": 1,
-                "total_volume": 35000000000.0,
-                "high_24h": 69200.0,
-                "low_24h": 67800.0,
-                "price_change_percentage_1h_in_currency": 0.45,
-                "price_change_percentage_24h": 2.15,
-                "price_change_percentage_7d_in_currency": -1.20,
-                "price_change_percentage_30d_in_currency": 8.50,
-                "sparkline_in_7d": {"price": [67000, 67500, 68000, 68500]},
-                "circulating_supply": 19700000.0,
-            }
-        ]
-
-        mock_resp = MagicMock()
-        mock_resp.read.return_value = json.dumps(mock_data).encode("utf-8")
-        mock_resp.__enter__.return_value = mock_resp
-        mock_resp.__exit__.return_value = None
-
-        with patch("cryptoscope.market_data.coingecko.urlopen", return_value=mock_resp), patch.object(
-                cg,'_get_binance_usdt_pairs',return_value={'BTCUSDT'}):
+        from cryptoscope.market_data.coin_markets import normalise_paprika
+        rows = normalise_paprika([{
+            "id": "btc-bitcoin", "symbol": "BTC", "name": "Bitcoin", "rank": 1,
+            "total_supply": 19700000, "max_supply": 21000000,
+            "quotes": {"USD": {"price": 68500.0, "market_cap": 1350000000000.0, "volume_24h": 35000000000.0,
+                               "percent_change_1h": 0.45, "percent_change_24h": 2.15,
+                               "percent_change_7d": -1.20, "percent_change_30d": 8.50}}}])
+        snap = MagicMock()
+        snap.rows.return_value = rows
+        cg = CoinListingsService(snapshot=lambda: snap)
+        with patch.object(cg, '_get_binance_usdt_pairs', return_value={'BTCUSDT'}), patch.object(
+                cg, '_binance_tickers', return_value={'BTCUSDT': {'lastPrice': '68600', 'priceChangePercent': '2.3',
+                                                                  'highPrice': '69200', 'lowPrice': '67800'}}):
             res = cg.get_top_listings(per_page=10, page=1)
             self.assertEqual(res["total"], 1)
             self.assertEqual(len(res["items"]), 1)
             btc = res["items"][0]
             self.assertEqual(btc["symbol"], "BTCUSDT")
             self.assertEqual(btc["name"], "Bitcoin")
-            self.assertEqual(btc["current_price"], 68500.0)
+            self.assertEqual(btc["current_price"], 68600.0)          # live Binance price over the snapshot's
+            self.assertEqual(btc["market_cap_rank"], 1)
             self.assertEqual(btc["price_change_percentage_30d"], 8.50)
-            self.assertIn("CoinGecko", res["attribution"])
+            self.assertIn("CoinPaprika", res["attribution"])
             self.assertFalse(res["stale"])
             self.assertIn("snapshot_age_seconds", btc)
 
@@ -314,16 +299,16 @@ class CoinGeckoServiceTests(unittest.TestCase):
         self.assertEqual(METADATA_FRESHNESS_SECONDS, 120.0)
 
     def test_active_pair_universe_has_no_static_blacklist(self):
-        cg=CoinGeckoService()
+        cg=CoinListingsService()
         response=MagicMock();response.__enter__.return_value=response
         response.read.return_value=json.dumps({'symbols':[
             {'symbol':'USDCUSDT','status':'TRADING'}, {'symbol':'BTCUSDT','status':'BREAK'}]}).encode()
-        with patch('cryptoscope.market_data.coingecko.urlopen',return_value=response):
+        with patch('cryptoscope.market_data.coin_listings.urlopen',return_value=response):
             self.assertEqual(cg._get_binance_usdt_pairs(),{'USDCUSDT'})
 
     def test_unknown_active_pair_universe_fails_closed(self):
-        cg=CoinGeckoService()
-        with patch('cryptoscope.market_data.coingecko.urlopen',side_effect=OSError('fixture')):
+        cg=CoinListingsService()
+        with patch('cryptoscope.market_data.coin_listings.urlopen',side_effect=OSError('fixture')):
             self.assertEqual(cg._get_binance_usdt_pairs(),set())
             self.assertEqual(cg.get_top_listings()['items'],[])
 

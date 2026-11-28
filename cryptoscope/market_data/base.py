@@ -25,7 +25,7 @@ class NormalisedTicker:
     change_30d_pct: Optional[float] = None
     market_cap: Optional[float] = None
     rank: Optional[int] = None
-    source: str = ""              # 'binance', 'coinbase', 'kraken', 'coingecko'
+    source: str = ""              # 'binance', 'coinbase', 'kraken', 'coinpaprika'
     exchange_timestamp: float = 0.0
     received_at: float = 0.0
     latency_ms: Optional[float] = None

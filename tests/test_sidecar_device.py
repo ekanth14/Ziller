@@ -15,9 +15,18 @@ def test_auto_uses_the_gpu_only_when_torch_sees_it(monkeypatch):
     for k in ("ZILLERS_SIDECAR_DEVICE", "ZILLERS_SIDECAR_DEVICE_THX02", "ZILLERS_SIDECAR_DEVICE_LAYA"):
         monkeypatch.delenv(k, raising=False)
     _fake_torch(monkeypatch, True)
-    assert server.pick_device("thx02") == "xpu"
+    assert server.pick_device("laya") == "xpu"
     _fake_torch(monkeypatch, False)
+    assert server.pick_device("laya") == "cpu"
+
+
+def test_thx02_stays_on_the_cpu_beside_ollama_unless_asked(monkeypatch):
+    for k in ("ZILLERS_SIDECAR_DEVICE", "ZILLERS_SIDECAR_DEVICE_THX02"):
+        monkeypatch.delenv(k, raising=False)
+    _fake_torch(monkeypatch, True)
     assert server.pick_device("thx02") == "cpu"
+    monkeypatch.setenv("ZILLERS_SIDECAR_DEVICE_THX02", "xpu")
+    assert server.pick_device("thx02") == "xpu"
 
 
 def test_operator_can_force_cpu_globally_or_per_model(monkeypatch):
@@ -26,7 +35,7 @@ def test_operator_can_force_cpu_globally_or_per_model(monkeypatch):
     assert server.pick_device("laya") == "cpu"
     monkeypatch.setenv("ZILLERS_SIDECAR_DEVICE", "auto")
     monkeypatch.setenv("ZILLERS_SIDECAR_DEVICE_LAYA", "cpu")
-    assert server.pick_device("laya") == "cpu" and server.pick_device("thx02") == "xpu"
+    assert server.pick_device("laya") == "cpu" and server.pick_device("thx02") == "xpu"   # global "auto" set
 
 
 def test_no_torch_means_cpu(monkeypatch):
@@ -52,7 +61,8 @@ def test_gpu_load_failure_falls_back_to_cpu(monkeypatch):
     slot = server.Slot("fake")
     assert slot.get() == "model" and calls == ["xpu", "cpu"]
     h = slot.health()
-    assert h["device"] == "cpu" and "GPU load failed" in h["error"]
+    assert h["device"] == "cpu" and h["loaded"] and h["error"] is None   # START ALL treats any error as a failure
+    assert "GPU memory full" in h["note"]
 
 
 def test_gpu_models_warm_up_before_reporting_loaded_cpu_models_do_not(monkeypatch):

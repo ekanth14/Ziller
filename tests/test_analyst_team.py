@@ -45,28 +45,26 @@ def test_news_without_any_feed_gives_no_opinion():
     assert r["opinion"] is None and not r.get("veto")
 
 
-def _gecko(cap, fdv):
-    def get(url):
-        if "/search" in url:
-            return json.dumps({"coins": [{"id": "fake-coin", "symbol": "FAKE", "market_cap_rank": 300},
-                                         {"id": "other", "symbol": "FAKEX"}]}).encode()
-        return json.dumps([{"market_cap": cap, "fully_diluted_valuation": fdv, "total_volume": cap / 10,
-                            "market_cap_rank": 300}]).encode()
-    return get
+def _row(cap, fdv):
+    def lookup(base):
+        return {"id": "fake-coin", "symbol": base, "market_cap": cap, "fully_diluted_valuation": fdv,
+                "total_volume": cap / 10, "market_cap_rank": 300} if base == "FAKE" else None
+    return lookup
 
 
 def test_fundamental_vetoes_small_caps_and_heavy_dilution():
-    assert FundamentalAnalyst(get=_gecko(50e6, 60e6)).assess("FAKEUSDT")["veto"].startswith("SMALL_CAP")
-    r = FundamentalAnalyst(get=_gecko(500e6, 3e9)).assess("FAKEUSDT")
+    assert FundamentalAnalyst(lookup=_row(50e6, 60e6)).assess("FAKEUSDT")["veto"].startswith("SMALL_CAP")
+    r = FundamentalAnalyst(lookup=_row(500e6, 3e9)).assess("FAKEUSDT")
     assert r["veto"].startswith("DILUTION_RISK") and abs(r["fdv_ratio"] - 6.0) < 1e-9
-    ok = FundamentalAnalyst(get=_gecko(2e9, 2.5e9)).assess("FAKEUSDT")
+    ok = FundamentalAnalyst(lookup=_row(2e9, 2.5e9)).assess("FAKEUSDT")
     assert ok["veto"] is None and ok["coin"] == "fake-coin"
 
 
-def test_fundamental_unreachable_gives_no_opinion():
-    def down(url):
+def test_fundamental_unreachable_or_unknown_coin_gives_no_opinion():
+    def down(base):
         raise OSError("offline")
-    assert FundamentalAnalyst(get=down).assess("FAKEUSDT")["opinion"] is None
+    assert FundamentalAnalyst(lookup=down).assess("FAKEUSDT")["opinion"] is None
+    assert FundamentalAnalyst(lookup=_row(2e9, 2e9)).assess("TINYUSDT")["opinion"] is None
 
 
 class _Team:

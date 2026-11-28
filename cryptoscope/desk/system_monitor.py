@@ -20,17 +20,17 @@ PING_TARGETS = (
     ("Binance testnet", "https://testnet.binance.vision/api/v3/ping"),
     ("Coinbase", "https://api.exchange.coinbase.com/time"),
     ("Kraken", "https://api.kraken.com/0/public/Time"),
-    ("CoinGecko", "https://api.coingecko.com/api/v3/ping"),
+    ("CoinPaprika", "https://api.coinpaprika.com/v1/global"),
 )
 BINANCE_TIME = "https://api.binance.com/api/v3/time"
-# CoinGecko's free tier rate-limits per IP; the System page polls every few seconds, and a 5 s probe used
-# to eat the allowance the analysts and the Markets page need. Probe it at most every 5 minutes.
-SLOW_PROBES = {"CoinGecko": 300.0}
+# CoinPaprika's free tier allows 20,000 calls a month per IP and the System page polls every few seconds, so the
+# latency probe runs at most every 30 minutes (1,440 calls a month) and leaves the rest for the market snapshot.
+SLOW_PROBES = {"CoinPaprika": 1800.0}
 
 
 def _gecko_backoff() -> float:
-    from cryptoscope.market_data.coingecko_gate import backoff_remaining
-    return backoff_remaining()
+    from cryptoscope.market_data.coin_markets import backoff_remaining
+    return backoff_remaining("api.coinpaprika.com")
 
 
 DISK_TTL = 60.0   # seconds between disk-usage refreshes
@@ -189,7 +189,7 @@ class SystemMonitor:
                     continue
                 if _gecko_backoff() > 0:
                     results[name] = {**(hit[1] if hit else {"ok": None, "status": None, "ms": None}),
-                                     "note": "CoinGecko rate-limit back-off: not probed"}
+                                     "note": "CoinPaprika rate-limit back-off: not probed"}
                     continue
             th = threading.Thread(target=run, args=(name, url), daemon=True)
             th.start()

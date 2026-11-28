@@ -50,8 +50,8 @@ def test_size_falls_back_to_volume_when_caps_are_missing_or_fail():
     assert {x["symbol"]: x["size_rank"] for x in r["ranked"]}["DDDUSDT"] is None
 
 
-def test_fetch_market_caps_reads_the_shared_coingecko_snapshot(monkeypatch):
-    from cryptoscope.market_data import coingecko_gate as gate
+def test_fetch_market_caps_reads_the_shared_coin_market_snapshot(monkeypatch):
+    from cryptoscope.market_data import coin_markets as gate
 
     class Snap:
         def caps(self):

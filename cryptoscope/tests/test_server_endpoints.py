@@ -15,7 +15,7 @@ from cryptoscope.dashboard.__main__ import handler_for
 from cryptoscope.dashboard.data import DashboardData
 from cryptoscope.fx.rate_service import FxRateService
 from cryptoscope.market_data.aggregator import MarketDataAggregator
-from cryptoscope.market_data.coingecko import CoinGeckoService
+from cryptoscope.market_data.coin_listings import CoinListingsService
 
 
 class ServerEndpointTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class ServerEndpointTests(unittest.TestCase):
         cls.lockout_mgr = AccountLockoutManager(threshold=5, duration=900)
         cls.fx_service = FxRateService()
         cls.market_agg = MarketDataAggregator(["BTCUSDT"])
-        cls.coingecko = CoinGeckoService()
+        cls.coin_listings = CoinListingsService()
 
         # Dummy dashboard data
         root = Path(__file__).resolve().parents[2]
@@ -42,7 +42,7 @@ class ServerEndpointTests(unittest.TestCase):
 
         cls.server = ThreadingHTTPServer(
             ("127.0.0.1", 0),
-            handler_for(data, cls.auth_store, cls.rate_limiter, cls.lockout_mgr, cls.fx_service, cls.market_agg, cls.coingecko)
+            handler_for(data, cls.auth_store, cls.rate_limiter, cls.lockout_mgr, cls.fx_service, cls.market_agg, cls.coin_listings)
         )
         cls.port = cls.server.server_address[1]
         cls.base_url = f"http://127.0.0.1:{cls.port}"
@@ -275,7 +275,7 @@ class ServerEndpointTests(unittest.TestCase):
             self.assertEqual(data["page"], 1)
             self.assertEqual(data["per_page"], 10)
             self.assertIn("attribution", data)
-            self.assertIn("CoinGecko", data["attribution"])
+            self.assertIn("Binance", data["attribution"])
 
     def test_market_candles_endpoint(self):
         req = Request(f"{self.base_url}/api/market/candles?symbol=ETHUSDT&interval=5m&limit=10")

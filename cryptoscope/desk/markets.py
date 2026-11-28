@@ -5,7 +5,7 @@ Data: /api/v3/exchangeInfo (TRADING spot pairs) + /api/v3/ticker/24hr (all pairs
   1 / USDTQUOTE for fiat quoted the other way (TRY, BRL, IDR, JPY, ...).
 - Coin price/change: the most liquid pair with a known USD quote (USDT preferred on ties).
 - 24h volume: sum over all of the coin's pairs, converted to USD.
-Optional enrichment (name, rank, market cap, logo) from the dashboard's CoinGecko cache.
+Optional enrichment (name, rank, market cap, logo) from the dashboard's coin listings (CoinPaprika / CoinLore).
 """
 from __future__ import annotations
 

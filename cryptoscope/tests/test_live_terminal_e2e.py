@@ -10,7 +10,7 @@ Tests every feature and function:
 7. Quantitative Alpha Strategies (Volume Breakout, Shrink Pullback, Box Oscillation)
 8. 5-Gate Pre-Trade Risk Governor with Token Safety check
 9. Static production assets integrity (desk.html, desk.js, desk.css)
-10. CoinGecko listings filter: strictly excludes delisted/unlisted tokens (XMR, WBT, LEO) and includes real prices
+10. Coin listings filter: strictly excludes delisted/unlisted tokens (XMR, WBT, LEO) and includes real prices
 """
 import json
 from pathlib import Path
@@ -20,7 +20,7 @@ import unittest
 from cryptoscope.dashboard.data import DashboardData
 from cryptoscope.market_data.candle_store import CandleStore
 from cryptoscope.market_data.aggregator import MarketDataAggregator
-from cryptoscope.market_data.coingecko import CoinGeckoService
+from cryptoscope.market_data.coin_listings import CoinListingsService
 from cryptoscope.simulation.time_machine import simulate_trade_odds
 from cryptoscope.agents.consensus import DeliberationConsensusEngine
 from cryptoscope.agents.analysts.market import technical
@@ -199,8 +199,8 @@ class TestLiveTerminalE2E(unittest.TestCase):
         self.assertIn("No cached or synthetic data is shown", desk_js)
 
     def test_09_listings_filter_unlisted_tokens(self):
-        """Verify CoinGecko listings filter strictly excludes unlisted tokens and includes real prices."""
-        cg = CoinGeckoService()
+        """Verify coin listings filter strictly excludes unlisted tokens and includes real prices."""
+        cg = CoinListingsService()
         data = cg.get_top_listings(per_page=50, page=1)
         items = data.get("items", [])
         self.assertGreater(len(items), 0)

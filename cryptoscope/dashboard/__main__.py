@@ -40,7 +40,7 @@ from cryptoscope.market_data.aggregator import MarketDataAggregator
 from cryptoscope.market_data.binance_feed import BinanceFeed
 from cryptoscope.market_data.coinbase_feed import CoinbaseFeed
 from cryptoscope.market_data.kraken_feed import KrakenFeed
-from cryptoscope.market_data.coingecko import CoinGeckoService
+from cryptoscope.market_data.coin_listings import CoinListingsService
 from cryptoscope.execution.governor import LiveMultiGateGovernor, RiskGovernor, EmergencyKillSwitch, LiveGateError
 from cryptoscope.autotrader.decision import LayaTier2Evaluator
 from cryptoscope.research.settings import ROOT, load_config
@@ -106,14 +106,14 @@ def get_server_metrics():
     return process_metrics()
 
 
-def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_service=None, market_aggregator=None, coingecko_service=None, risk_governor=None, live_governor=None, kill_switch=None, laya_evaluator=None):
+def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_service=None, market_aggregator=None, coin_listings=None, risk_governor=None, live_governor=None, kill_switch=None, laya_evaluator=None):
     form_guard = FormGuard()
     auth_store = auth_store or AuthStore()
     rate_limiter = rate_limiter or RateLimiter()
     lockout_mgr = lockout_mgr or AccountLockoutManager()
     fx_service = fx_service or FxRateService()
     market_aggregator = market_aggregator or MarketDataAggregator()
-    coingecko_service = coingecko_service or CoinGeckoService()
+    coin_listings = coin_listings or CoinListingsService()
     risk_governor = risk_governor or RiskGovernor()
     live_governor = live_governor or LiveMultiGateGovernor()
     kill_switch = kill_switch or EmergencyKillSwitch(risk_governor, live_governor)
@@ -137,13 +137,13 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     symbol_directory = SymbolDirectory()
     fleet = FleetManager(ROOT)
     from cryptoscope.desk.scanner import fetch_market_caps
-    scanner = MarketScanner(market_caps=fetch_market_caps)   # CoinGecko caps for the size-rank column
+    scanner = MarketScanner(market_caps=fetch_market_caps)   # CoinPaprika market caps for the size-rank column
     from cryptoscope.desk.cftc_positioning import CftcPositioning
     cftc_positioning = CftcPositioning()
 
 
     def _coin_meta():
-        listing = coingecko_service.get_top_listings(per_page=150, page=1)
+        listing = coin_listings.get_top_listings(per_page=150, page=1)
         return {str(it.get("base_symbol") or "").upper(): it for it in listing.get("items", []) if it.get("base_symbol")}
 
     market_directory = MarketDirectory(meta_fetcher=_coin_meta)
@@ -233,7 +233,7 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
 
     def connection_status():
         return {**market_aggregator.get_connection_status(),
-                'coingecko': coingecko_service.connection_status()}
+                'coin_markets': coin_listings.connection_status()}
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -262,7 +262,7 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
                 "script-src 'self' 'unsafe-inline'; "
                 "font-src 'self' data: https://fonts.gstatic.com; "
-                "img-src 'self' data: https: https://assets.coingecko.com; "
+                "img-src 'self' data: https: https://static.coinpaprika.com; "
                 "connect-src 'self' https://open.er-api.com; frame-ancestors 'none'; base-uri 'none'"
             )
             if download:
@@ -741,7 +741,7 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
             if url.path == "/api/market/listings":
                 page = int(query.get("page", [1])[0])
                 per_page = int(query.get("per_page", [50])[0])
-                return self.json(200, coingecko_service.get_top_listings(per_page, page))
+                return self.json(200, coin_listings.get_top_listings(per_page, page))
 
             if url.path == "/api/governor/status":
                 return self.json(200, {
@@ -1959,7 +1959,7 @@ def main():
     lockout_mgr = AccountLockoutManager(threshold=5, duration=900)
     fx_service = FxRateService()
     market_aggregator = MarketDataAggregator(["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT"])
-    coingecko_service = CoinGeckoService()
+    coin_listings = CoinListingsService()
     risk_governor = RiskGovernor()
     live_governor = LiveMultiGateGovernor()
     kill_switch = EmergencyKillSwitch(risk_governor, live_governor)
@@ -1985,7 +1985,7 @@ def main():
             lockout_mgr,
             fx_service,
             market_aggregator,
-            coingecko_service,
+            coin_listings,
             risk_governor,
             live_governor,
             kill_switch,

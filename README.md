@@ -90,7 +90,7 @@ Hardware telemetry profiling CPU affinity pinning, zero-copy buffer allocations,
 1. **Multi-Source Market Data Aggregator (Phase 2):**
    - Real-time continuous feeds from **Binance** (`stream.binance.com`, fallback: `data-stream.binance.vision`), **Coinbase**, and **Kraken**.
    - **Median Price Calculation:** Prices cross-checked across live sources. Deviations $>1.0\%$ trigger an `UNVERIFIED` state. Single-feed status is clearly labeled `SINGLE-SOURCE` (never pseudo-verified).
-   - **Per-Field Freshness Thresholds:** Live price stale after $5\text{s}$; CoinGecko metadata stale after $120\text{s}$. If feeds drop, the UI displays `Unavailable`—never placeholder or simulated numbers.
+   - **Per-Field Freshness Thresholds:** Live price stale after $5\text{s}$; coin metadata (CoinPaprika) stale after $120\text{s}$. If feeds drop, the UI displays `Unavailable`—never placeholder or simulated numbers.
    - **Real FX Engine (Phase 3):** Real-time USD/INR rate via live currency exchange feeds with zero hardcoded seed rates; marked stale after $6\text{h}$, and the toggle automatically hides when rate is unavailable.
 
 2. **Enterprise Authentication & Account Security (Phase 4):**
@@ -200,7 +200,7 @@ The containerized terminal will run on port `8900` as a non-root user with autom
 | `MAX_OPEN_ORDERS` | `10` | Maximum concurrent open orders permitted. |
 | `DEVIATION_THRESHOLD_PCT` | `1.0` | Maximum cross-exchange price divergence before marking `UNVERIFIED`. |
 | `TICKER_STALE_SECONDS` | `5.0` | Live ticker freshness window. |
-| `METADATA_STALE_SECONDS` | `120.0` | CoinGecko metadata caching TTL. |
+| `METADATA_STALE_SECONDS` | `120.0` | Coin metadata (CoinPaprika / CoinLore) caching TTL. |
 | `FX_STALE_SECONDS` | `21600` | FX rate expiration window (6 hours). |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama API endpoint. |
 | `OLLAMA_MODEL` | `gemma4:12b` | Pinned LLM model name. |
@@ -209,7 +209,7 @@ The containerized terminal will run on port `8900` as a non-root user with autom
 
 ## 📡 Public Market Data Attributions & Licensing
 
-- **CoinGecko:** Public market cap rankings, 24h volumes, and 7-day sparklines provided by [CoinGecko Public API](https://www.coingecko.com/en/api). Respects terms of use, public rate limits, and attribution guidelines.
+- **CoinPaprika:** Market cap rankings, supply, 24h volumes and coin logos from the free [CoinPaprika API](https://api.coinpaprika.com/) (no key; 20,000 calls a month). **CoinLore:** fallback from the free [CoinLore API](https://www.coinlore.com/cryptocurrency-data-api).
 - **Binance:** Real-time ticker and kline WebSocket streams provided by [Binance Public API](https://binance-docs.github.io/apidocs/spot/en/) and [Binance Vision Fallback](https://data-stream.binance.vision).
 - **Coinbase:** Market quote feeds provided by [Coinbase Developer Exchange API](https://docs.cdp.coinbase.com/).
 - **Kraken:** Real-time WebSocket public quote and trade feeds.

@@ -5,7 +5,7 @@ from cryptoscope.market_data.candle_store import CandleStore
 from cryptoscope.market_data.binance_feed import BinanceFeed
 from cryptoscope.market_data.coinbase_feed import CoinbaseFeed
 from cryptoscope.market_data.kraken_feed import KrakenFeed
-from cryptoscope.market_data.coingecko import CoinGeckoService
+from cryptoscope.market_data.coin_listings import CoinListingsService
 
 __all__ = [
     "NormalisedTicker",
@@ -15,5 +15,5 @@ __all__ = [
     "BinanceFeed",
     "CoinbaseFeed",
     "KrakenFeed",
-    "CoinGeckoService",
+    "CoinListingsService",
 ]

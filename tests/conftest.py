@@ -9,7 +9,7 @@ def isolated_governor_state(tmp_path, monkeypatch):
     path = tmp_path / "governor.db"
     monkeypatch.setenv("GOVERNOR_STATE_DB", str(path))
     monkeypatch.delenv("TRADING_MODE", raising=False)
-    monkeypatch.setenv("ZILLERS_ANALYSTS", "0")        # news / CoinGecko analysts make network calls; tests opt in
+    monkeypatch.setenv("ZILLERS_ANALYSTS", "0")        # news / market-data analysts make network calls; tests opt in
     monkeypatch.setenv("ZILLERS_ENTRY_MODE", "taker")  # never the live paper account's maker / BNB settings
     monkeypatch.setenv("ZILLERS_BNB_FEES", "0")
     monkeypatch.setenv("ZILLERS_MEMES", "0")  # meme sleeve fetches live tickers; tests opt in

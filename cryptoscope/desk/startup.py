@@ -357,7 +357,10 @@ def build_default_checks(mode: str, *, kill_switch, risk_governor, fleet, autopi
                 bad = [f"{n}: {models[n]['error']}" for n in wanted if models[n].get("error")]
                 if bad:
                     return "fail", "; ".join(bad)[:200]
-                return "ok", " · ".join(f"{n} loaded in {models[n].get('load_s')} s" for n in wanted) + f" ({inst.get('runtime')})"
+                return "ok", " · ".join(f"{n} loaded in {models[n].get('load_s')} s"
+                                        + (f" on {'GPU' if models[n].get('device') == 'xpu' else 'CPU'}"
+                                           if models[n].get("device") else "")
+                                        for n in wanted) + f" ({inst.get('runtime')})"
             time.sleep(2)
         return "fail", f"models still loading after {sidecar_wait_s:.0f} s"
 

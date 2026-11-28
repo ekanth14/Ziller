@@ -194,7 +194,7 @@ Order-flow inputs are passed neutral on daily bars rather than invented.
 6. **Score:** `0.45·z(M) + 0.25·z(r7) + 0.20·z(ln quote volume) − 0.10·z(ATR%) + W_MOM·z(r21) + W_SIZE·z(−ln quote volume)`
    * **Liu–Tsyvinski–Wu factors** are shown as columns on the Scanner page. Each is a cross-sectional percentile rank (0 = weakest, 1 = strongest):
      * `mom_rank` ranks the 3-week return `r21` (CMOM factor).
-     * `size_rank` ranks `−ln(market cap)` (CSMB factor), so smaller coins rank higher. Market caps come from CoinGecko's public `/coins/markets` (top 500, cached 1 h, see §20.1). When fewer than half the scored coins have a cap, `−ln(24h quote volume)` stands in and `params.size_source` says `quote_volume`.
+     * `size_rank` ranks `−ln(market cap)` (CSMB factor), so smaller coins rank higher. Market caps come from the shared coin-market snapshot (CoinPaprika top 2,000, CoinLore fallback; refreshed at most every 15 min, see §20.1). When fewer than half the scored coins have a cap, `−ln(24h quote volume)` stands in and `params.size_source` says `quote_volume`.
    * `FACTOR_WEIGHTS` sets **W_MOM = W_SIZE = 0**, so the ranking is unchanged until the Strategy Lab validates these factors (§6.6). A test pins both weights at 0.
 7. **Pick:** top 5 eligible. If none qualify (e.g. a broad bear market) the autopilot deliberately does not trade.
 
@@ -772,9 +772,10 @@ Source review: the quantleak.zip list of 61 free Bloomberg alternatives. It list
 
 ### 20.1 Market-cap size factor — `desk/scanner.py`
 
-* `fetch_market_caps()` reads CoinGecko's `/coins/markets` (2 pages × 250, ordered by market cap) and maps ticker → USD market cap.
+* `fetch_market_caps()` maps ticker → USD market cap from the shared snapshot in `market_data/coin_markets.py`.
+  * Source: CoinPaprika's `/v1/tickers` (the top 2,000 coins in one call; free, no key, 20,000 calls a month). CoinLore's `/api/tickers` (5 pages × 100) is the fallback when CoinPaprika is down or limited. CoinGecko is no longer used: its free tier answered HTTP 429 after a few calls a minute.
   * When two coins share a ticker, the larger one wins.
-  * The map is cached for 1 hour. A failed refresh keeps the last good map.
+  * The snapshot is refreshed at most every 15 minutes and kept on disk (`work/runtime/coin_markets.json`). A failed refresh keeps the last good copy. The fundamental analyst and the Markets page read the same snapshot.
 * The Scanner's `size_rank` (§5.1) now uses `−ln(market cap)`, the size definition in Liu, Tsyvinski & Wu. Each ranked row carries `market_cap`.
 * Fallback: when fewer than half the scored coins have a cap, the rank uses 24h quote volume instead, and `params.size_source` reports which one was used. A coin without a cap gets no rank and a neutral size term.
 * The weight stays **0**, so the ranking is unchanged until the Lab validates the factor.

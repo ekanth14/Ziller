@@ -48,7 +48,7 @@ function renderTable() {
   $('tbl').innerHTML = `<tr>${th('symbol', 'PAIR')}${th('price', 'PRICE', 1)}${th('chg_24h', '24H', 1)}${th('quote_volume', '24H VOLUME', 1)}` +
     `${th('r7', '7D', 1)}<th class="num">30D</th><th class="num">RSI</th>${th('score', 'SCORE', 1)}` +
     `${th('mom_rank', '<span title="Liu-Tsyvinski-Wu 3-week momentum rank (1 = strongest). Weight 0 until the Lab validates it.">MOM RK</span>', 1)}` +
-    `${th('size_rank', '<span title="Liu-Tsyvinski-Wu size rank by CoinGecko market cap (1 = smallest; 24h traded value if caps are unavailable). Weight 0 until the Lab validates it.">SIZE RK</span>', 1)}<th>STATUS</th></tr>` +
+    `${th('size_rank', '<span title="Liu-Tsyvinski-Wu size rank by market cap (CoinPaprika) (1 = smallest; 24h traded value if caps are unavailable). Weight 0 until the Lab validates it.">SIZE RK</span>', 1)}<th>STATUS</th></tr>` +
     rows.slice(0, 600).map(r => {
       const fct = r.factors;
       const status = d.top.includes(r.symbol) ? `<span class="tag2 ok">PICK · ${esc((r.tier || '').replace('_', '-'))}</span>`

@@ -32,14 +32,14 @@ class MarketDataAggregator:
         self.symbols = list(symbols or ["BTCUSDT", "ETHUSDT", "SOLUSDT"])
         # symbol -> source -> NormalisedTicker
         self._tickers: Dict[str, Dict[str, NormalisedTicker]] = {s: {} for s in self.symbols}
-        # symbol -> dict of CoinGecko metadata
+        # symbol -> dict of coin metadata (CoinPaprika / CoinLore)
         self._metadata: Dict[str, Dict[str, Any]] = {}
         # source_name -> ExchangeStatus
         self._exchanges: Dict[str, ExchangeStatus] = {
             "binance": ExchangeStatus(name="binance", endpoint="REST api.binance.com; data-api.binance.vision fallback"),
             "coinbase": ExchangeStatus(name="coinbase", endpoint="REST api.exchange.coinbase.com"),
             "kraken": ExchangeStatus(name="kraken", endpoint="REST api.kraken.com"),
-            "coingecko": ExchangeStatus(name="coingecko", endpoint="api.coingecko.com"),
+            "coinpaprika": ExchangeStatus(name="coinpaprika", endpoint="api.coinpaprika.com (api.coinlore.net fallback)"),
         }
         self.deviation_threshold = PRICE_DEVIATION_THRESHOLD
 
@@ -77,7 +77,7 @@ class MarketDataAggregator:
                     ex.feed_type = feed_type
 
     def record_metadata(self, symbol: str, data: Dict[str, Any]):
-        """Record CoinGecko metadata (rank, market cap, 24h vol, sparkline)."""
+        """Record coin metadata (rank, market cap, 24h vol)."""
         with self._lock:
             self._metadata[symbol] = {
                 **data,
@@ -225,7 +225,7 @@ class MarketDataAggregator:
             **meta,
             "metadata_age_seconds": round(age, 1),
             "metadata_stale": age > METADATA_FRESHNESS_SECONDS,
-            "attribution": "Data provided by CoinGecko (Public API)",
+            "attribution": "Coin data from CoinPaprika (CoinLore fallback)",
         }
 
     def get_all_tickers(self) -> List[Dict[str, Any]]:
