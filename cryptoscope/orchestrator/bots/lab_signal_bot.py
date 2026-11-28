@@ -11,9 +11,14 @@ long on the latest closed bar, it emits a BUY Signal. Everything downstream stil
 bracket, debate, THX-02/Laya meta-label, RiskBot gates and sizing, ExecutionBot. Spot only, long only.
 
 With nothing promoted (today's state), the bot stays idle and says so in its health report.
+
+Short-term strategies promoted on faster bars than the fleet's (1m / 5m scalpers, searched daily by the learning
+agent) are evaluated by this bot's own loop: after each such bar closes it fetches the last 300 closed bars from
+Binance and emits the same kind of BUY Signal (timeframe = that interval). They still pass every downstream gate.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from pathlib import Path
@@ -27,9 +32,14 @@ logger = logging.getLogger(__name__)
 
 
 class LabSignalBot(BaseBot):
+    FAST = {"1m": 60, "5m": 300}
+
     def __init__(self, bus: EventBus, name: str = "lab_signal_bot", interval: str = "15m",
-                 promoted_path: Optional[Path] = None, min_bars: int = 60):
+                 promoted_path: Optional[Path] = None, min_bars: int = 60, fetch=None, poll_s: float = 5.0):
         super().__init__(name, bus)
+        self.fetch = fetch                       # (symbol, interval, start, end) -> candles; default Binance klines
+        self.poll_s = poll_s
+        self._fast_checked: Dict[tuple, float] = {}
         from cryptoscope.desk.strategy_lab import PROMOTED_PATH
         self.interval = interval
         self.promoted_path = Path(promoted_path or PROMOTED_PATH)
@@ -61,32 +71,68 @@ class LabSignalBot(BaseBot):
         if isinstance(event, MarketUpdate):
             await self._evaluate(event)
 
+    async def run(self) -> None:
+        while self._running:
+            self._last_heartbeat = time.time()
+            try:
+                await self.poll_fast()
+            except Exception as exc:
+                self.errors += 1
+                logger.warning("[%s] fast-bar poll failed: %s", self.name, exc)
+            await asyncio.sleep(self.poll_s)
+
+    async def poll_fast(self, now: Optional[float] = None) -> int:
+        """Evaluate strategies promoted on 1m / 5m bars once per closed bar. Returns signals emitted."""
+        self._reload()
+        now = time.time() if now is None else now
+        before = self.signals_emitted
+        groups: Dict[tuple, List[Dict[str, Any]]] = {}
+        for p in self._promoted:
+            if p.get("interval") in self.FAST and p.get("interval") != self.interval:
+                groups.setdefault((p["symbol"], p["interval"]), []).append(p)
+        for (sym, iv), promos in groups.items():
+            step = self.FAST[iv]
+            closed_at = int(now // step) * step
+            if self._fast_checked.get((sym, iv), 0) >= closed_at or now - closed_at < 2:
+                continue
+            self._fast_checked[(sym, iv)] = closed_at
+            fetch = self.fetch
+            if fetch is None:
+                from cryptoscope.learning.features import klines as fetch
+            candles = await asyncio.to_thread(fetch, sym, iv, closed_at - 300 * step, closed_at)
+            if len(candles) >= self.min_bars:
+                await self._signals(sym, iv, candles, float(candles[-1]["close"]), promos)
+        return self.signals_emitted - before
+
     async def _evaluate(self, update: MarketUpdate) -> None:
         active = self.active_for(update.symbol)
         candles = update.candles or []
         if not active or len(candles) < self.min_bars:
             return
+        await self._signals(update.symbol, self.interval, candles, update.price, active)
+
+    async def _signals(self, symbol: str, interval: str, candles, price: float, active: List[Dict[str, Any]]) -> None:
         from cryptoscope.desk.strategy_lab import all_strategies
         strategies = all_strategies()       # built-in + discovery survivors
         bar_id = candles[-1].get("open_time", len(candles))
         for promo in active:
             key = promo["strategy"]
-            if self._last_bar.get((update.symbol, key)) == bar_id:
+            if self._last_bar.get((symbol, interval, key)) == bar_id:
                 continue                                  # this closed bar was already evaluated
-            self._last_bar[(update.symbol, key)] = bar_id
+            self._last_bar[(symbol, interval, key)] = bar_id
             try:
                 pos = list(strategies[key][2](candles))
             except Exception as exc:
                 self.errors += 1
-                logger.warning("[%s] %s on %s failed: %s", self.name, key, update.symbol, exc)
+                logger.warning("[%s] %s on %s failed: %s", self.name, key, symbol, exc)
                 continue
             if len(pos) < 2 or not (pos[-1] > 0 and pos[-2] <= 0):
                 continue                                  # only a fresh flat -> long entry is a signal
             self.signals_emitted += 1
             await self.emit(Signal(
-                strategy_id=f"lab:{key}", symbol=update.symbol, timeframe=self.interval, direction="BUY",
+                strategy_id=f"lab:{key}", symbol=symbol, timeframe=interval, direction="BUY",
                 confidence=0.7,
-                indicators={"price": update.price, "lab_strategy": key, "lab_oos_trades": promo.get("oos_trades"),
+                indicators={"price": price, "lab_strategy": key, "lab_interval": interval, "lab_oos_trades": promo.get("oos_trades"),
                             "lab_dsr_p": promo.get("dsr_p"), "lab_pbo": promo.get("pbo")},
                 reasons=[f"Promoted Lab strategy {promo.get('label', key)} entered long "
                          f"(OOS {promo.get('oos_trades')} trades, DSR p {promo.get('dsr_p')}, PBO {promo.get('pbo')})"],
@@ -94,8 +140,9 @@ class LabSignalBot(BaseBot):
 
     def get_health_details(self) -> Dict[str, Any]:
         self._reload()
-        mine = [p for p in self._promoted if p.get("interval") == self.interval]
-        return {"interval": self.interval, "promoted_total": len(self._promoted),
-                "promoted_for_interval": [f"{p['symbol']}:{p['strategy']}" for p in mine],
+        mine = [p for p in self._promoted if p.get("interval") == self.interval or p.get("interval") in self.FAST]
+        return {"interval": self.interval, "fast_intervals": list(self.FAST), "promoted_total": len(self._promoted),
+                "promoted_for_interval": [f"{p['symbol']}:{p['strategy']}" if p.get('interval') == self.interval
+                                          else f"{p['symbol']}:{p['interval']}:{p['strategy']}" for p in mine],
                 "signals_emitted": self.signals_emitted, "errors": self.errors,
                 "state": "active" if mine else "idle (no strategy has passed the Lab gate for this interval)"}

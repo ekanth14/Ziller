@@ -102,9 +102,25 @@ def test_meta_label_learns_a_planted_rule():
 
 def test_jump_regime_lab_candidate_registered():
     from cryptoscope.desk.strategy_lab import STRATEGIES
-    assert "jump_regime" in STRATEGIES and len(STRATEGIES) == 38
+    assert "jump_regime" in STRATEGIES and len(STRATEGIES) == 71
     close = _regime_prices()
     c = [{"open": x, "high": x, "low": x, "close": x, "volume": 1, "open_time": i * 86400} for i, x in enumerate(close)]
     pos = STRATEGIES["jump_regime"][2](c)
     assert set(pos) <= {0, 1} and STRATEGIES["jump_regime"][2](c[:400]) == pos[:400]
     assert np.mean(pos[200:300]) != np.mean(pos[350:450])                  # follows the regime change
+
+
+def test_anchored_jump_model_does_not_depend_on_where_history_starts():
+    """Fixed fit window + calendar-anchored refits: a rolling window agrees with the full history once it holds
+    a full fit window (the expanding, start-counted default does not)."""
+    from core.quant.jump_model import online_bull_states
+    close = _regime_prices()
+    times = [i * 86400.0 for i in range(len(close))]
+    kw = dict(lam=20, refit=25, warmup=150, fit_window=250)
+    full = online_bull_states(close, times=times, **kw)
+    assert full[:260] == [None] * 260                                       # a full fit window first
+    for s in (17, 60, 101):
+        part = online_bull_states(close[s:], times=times[s:], **kw)
+        settled = 250 + 10 + 1 + 25                                         # fit window + feature window + one refit period
+        assert part[settled:] == full[s + settled:], s
+    assert online_bull_states(close[:450], times=times[:450], **kw) == full[:450]   # still no lookahead

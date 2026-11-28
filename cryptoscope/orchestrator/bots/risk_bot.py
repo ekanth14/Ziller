@@ -60,8 +60,24 @@ class RiskBot(BaseBot):
         protections: Any = None,               # cryptoscope.execution.protections.ProtectionManager
         max_entries_per_day: Optional[int] = None,  # new positions per UTC day; env ZILLERS_MAX_TRADES_PER_DAY
         market_filters: Optional[Dict[str, Any]] = None,  # {"btc": BtcTrendGate, "funding": FundingFilter}
+        lessons: Any = None,                   # cryptoscope.learning.guard.LessonGuard (veto / shrink only)
+        account_since: Optional[float] = None,  # start of the current paper account (execution/paper_capital.py)
+        controllers: Any = None,               # cryptoscope.execution.controllers.Controllers (veto / shrink only)
     ):
         super().__init__(name, bus)
+        self.lessons = lessons
+        # Positions opened before the current paper account started belong to the previous account: the execution
+        # layer still manages them to their exit, but their P&L, slots and stop-outs never touch this account.
+        self.account_since = account_since
+        self.previous_account_symbols: Set[str] = set()
+        self.controllers = controllers
+        self.position_strategy: Dict[str, str] = {}      # open symbol -> strategy that opened it
+        self._approved_strategy: Dict[str, str] = {}
+        self._approved_stop: Dict[str, float] = {}
+        # Portfolio heat: the most of NAV that may be lost if every open position hits its stop at once.
+        self.max_open_risk_pct = float(os.environ.get("ZILLERS_MAX_OPEN_RISK_PCT", "0.02"))
+        # Edge sizing ceiling: a strategy with a proven edge (learning/adapt.py) may grow up to this share of NAV
+        self.edge_max_order_pct = float(os.environ.get("ZILLERS_EDGE_MAX_ORDER_PCT", "0.33"))
         self.initial_nav = initial_nav
         self.current_nav = initial_nav
         self.peak_nav = initial_nav
@@ -71,6 +87,9 @@ class RiskBot(BaseBot):
         self.max_open_positions = max_open_positions
         self.max_per_coin_pct = max_per_coin_pct
         self.max_order_pct = max_order_pct
+        # Switches that paper test mode turns off (cryptoscope/execution/paper_test_mode.py); defaults keep them on.
+        self.enforce_debate_verdict: bool = True     # a debate REJECT / meta-label skip vetoes the trade
+        self.min_stop_fraction: float = 0.005        # stops closer than 0.5 % of the entry are vetoed
         self.correlation_cap = correlation_cap
         self.min_liquidity_usd = min_liquidity_usd
         self.kelly_fraction = kelly_fraction
@@ -216,8 +235,8 @@ class RiskBot(BaseBot):
                 break
 
         stop_dist = abs(intent.entry_price - intent.stop_loss) / (intent.entry_price or 1.0)
-        if stop_dist < 0.005:
-            veto_reasons.append(f"STOP_TOO_TIGHT: Stop distance ({stop_dist*100:.2f}%) below minimum 0.50%.")
+        if stop_dist < self.min_stop_fraction:
+            veto_reasons.append(f"STOP_TOO_TIGHT: Stop distance ({stop_dist*100:.2f}%) below minimum {self.min_stop_fraction*100:.2f}%.")
 
         return len(veto_reasons) == 0, veto_reasons
 
@@ -248,6 +267,11 @@ class RiskBot(BaseBot):
             except (KeyError, TypeError, ValueError):
                 continue
             if qty > 0 and str(p.get("side", "BUY")).upper() == "BUY":
+                opened = p.get("created_at")
+                if self.account_since is not None and opened is not None and float(opened) < self.account_since:
+                    self.previous_account_symbols.add(sym)
+                    logger.info("[%s] %s belongs to the previous paper account; managed to exit, not counted", self.name, sym)
+                    continue
                 self.open_positions[sym] = {"quantity": qty, "entry": entry, "usd_value": qty * entry}
 
     def _entry_cap_reason(self, intent) -> Optional[str]:
@@ -286,10 +310,13 @@ class RiskBot(BaseBot):
                 self._roll_day()
                 self.daily_entries += 1
                 self._save_state()
+                self.position_strategy[sym] = self._approved_strategy.pop(sym, "unknown")
             pos = self.open_positions.get(sym, {"quantity": 0.0, "entry": fill.executed_price, "usd_value": 0.0})
             pos["quantity"] += fill.quantity
             pos["entry"] = fill.executed_price
             pos["usd_value"] = pos["quantity"] * fill.executed_price
+            if sym in self._approved_stop:
+                pos["stop"] = self._approved_stop.pop(sym)
             self.open_positions[sym] = pos
         elif fill.side == "SELL":
             if sym in self.open_positions:
@@ -303,6 +330,11 @@ class RiskBot(BaseBot):
     def _handle_position_closed(self, closed: PositionClosed) -> None:
         """Update daily PnL and NAV tracking."""
         self._roll_day()
+        if closed.symbol in self.previous_account_symbols:
+            self.previous_account_symbols.discard(closed.symbol)
+            logger.info("[%s] Previous-account position %s closed (PnL $%.2f): not charged to this account",
+                        self.name, closed.symbol, closed.pnl_usd)
+            return
         if self.protections is not None:
             new_locks = self.protections.record_close(closed.symbol, closed.pnl_pct / 100.0, closed.pnl_usd, closed.exit_reason)
             for lk in new_locks:
@@ -314,6 +346,7 @@ class RiskBot(BaseBot):
                     asyncio.get_running_loop().create_task(self.emit(note))
                 except RuntimeError:
                     logger.warning("[%s] %s", self.name, note.message)
+        self.position_strategy.pop(closed.symbol, None)
         self.daily_realized_pnl += closed.pnl_usd
         self.current_nav += closed.pnl_usd
         self.peak_nav = max(self.peak_nav, self.current_nav)
@@ -356,12 +389,14 @@ class RiskBot(BaseBot):
         veto_reasons: List[str] = []
 
         # Gate 1: Debate verdict
-        if debate.verdict != "APPROVE":
+        if debate.verdict != "APPROVE" and not self.enforce_debate_verdict:
+            logger.info("[%s] %s debate %s ignored (paper test mode)", self.name, intent.symbol, debate.verdict)
+        if debate.verdict != "APPROVE" and self.enforce_debate_verdict:
             veto_reasons.append(f"Debate layer verdict is {debate.verdict} (Conviction: {debate.conviction_score:.1f})")
 
         # Gate 1m: THX-02 / Laya meta-label filter. Veto-only, and only when the operator enforces it.
         from cryptoscope.agents.decision_models import veto_reason
-        meta_veto = veto_reason(getattr(debate, "meta", None))
+        meta_veto = veto_reason(getattr(debate, "meta", None)) if self.enforce_debate_verdict else None
         if meta_veto:
             veto_reasons.append(meta_veto)
 
@@ -375,6 +410,21 @@ class RiskBot(BaseBot):
             locked, reasons = self.protections.is_locked(intent.symbol)
             if locked:
                 veto_reasons.extend(reasons)
+
+        # Gate 1c: lessons the learning agent drew from past decisions (cryptoscope/learning). ACTIVE lessons veto,
+        # CAUTION lessons shrink the size below; nothing here can add or enlarge a trade. Unavailable -> no change.
+        lesson_mult = 1.0
+        if self.lessons is not None:
+            try:
+                lv = await asyncio.to_thread(self.lessons.check, intent, debate)
+            except Exception as exc:
+                lv = {"veto": False, "size_mult": 1.0, "matched": []}
+                logger.warning("[%s] lesson check failed (%s); no lesson applied", self.name, type(exc).__name__)
+            if lv["veto"]:
+                veto_reasons.append("LESSON: " + "; ".join(m for m in lv["matched"] if m.startswith("ACTIVE"))[:300])
+            lesson_mult = min(1.0, max(0.0, float(lv.get("size_mult", 1.0))))
+            if lesson_mult < 1.0 and not lv["veto"]:
+                logger.info("[%s] %s size x%.2f (lessons: %s)", self.name, intent.symbol, lesson_mult, "; ".join(lv["matched"])[:300])
 
         # Gate 2: Daily Loss Limit
         max_daily_loss_usd = self.initial_nav * self.max_daily_loss_pct
@@ -418,8 +468,8 @@ class RiskBot(BaseBot):
         entry = intent.entry_price
         stop = intent.stop_loss
         stop_distance_pct = abs(entry - stop) / entry
-        if stop_distance_pct < 0.005:
-            veto_reasons.append(f"STOP_TOO_TIGHT: Stop distance ({stop_distance_pct*100:.2f}%) below minimum 0.50%")
+        if stop_distance_pct < self.min_stop_fraction:
+            veto_reasons.append(f"STOP_TOO_TIGHT: Stop distance ({stop_distance_pct*100:.2f}%) below minimum {self.min_stop_fraction*100:.2f}%")
 
         # Sizing via Default Fixed Fractional Risk (Kelly gated behind flag & 300+ closed trades)
         sizing_res = optimal_trade_sizing(
@@ -457,25 +507,87 @@ class RiskBot(BaseBot):
                 approved_usd = remaining_room
                 approved_qty = min(approved_qty,approved_usd / entry)
 
+        # Strategy controller (Hummingbot V2 idea): per-strategy switch, coin list, position count and budget.
+        if self.controllers is not None:
+            by_strategy: Dict[str, Dict[str, float]] = {}
+            for s, p in self.open_positions.items():
+                by_strategy.setdefault(self.position_strategy.get(s, "unknown"), {})[s] = float(p.get("usd_value", 0.0))
+            why, cap = self.controllers.check(str(intent.strategy_id or "unknown"), intent.symbol, approved_usd,
+                                              self.current_nav, by_strategy)
+            if why:
+                veto_reasons.append(why)
+            approved_usd = min(approved_usd, cap) if not why else approved_usd
+
+        # Edge sizer (learning/adapt.py, the operator's choice "grow with proven edge"): a strategy whose live trades
+        # after fees show a statistically positive expectancy may grow up to edge_max_order_pct of NAV per order;
+        # a losing one is cut back. Unproven strategies keep size_mult 1.0 and the normal caps below.
+        order_cap_pct, coin_cap_usd = self.max_order_pct, max_coin_usd
+        if self.controllers is not None and not manual_usd:
+            try:
+                edge = float(self.controllers.get(str(intent.strategy_id or "unknown")).get("size_mult", 1.0))
+            except Exception:
+                edge = 1.0
+            edge = min(2.0, max(0.25, edge))
+            if edge > 1.0:
+                order_cap_pct = min(self.edge_max_order_pct, self.max_order_pct * edge)
+                coin_cap_usd = max(max_coin_usd, self.current_nav * order_cap_pct)
+                logger.info("[%s] %s edge size x%.2f (cap %.0f%% of NAV)", self.name, intent.strategy_id, edge, order_cap_pct * 100)
+            approved_usd *= edge
+            if edge > 1.0:
+                approved_qty = approved_usd / entry      # the final caps below bound it
+
         # Enforce advertised notional limits in fixed-fractional mode too.
         # Round down so precision handling never increases approved exposure.
-        approved_usd = min(approved_usd,self.current_nav * self.max_order_pct,
-                           max(0.0,max_coin_usd-existing_exposure))
+        approved_usd = min(approved_usd,self.current_nav * order_cap_pct,
+                           max(0.0,coin_cap_usd-existing_exposure))
+
+        # Portfolio heat: total loss if every open position and this one hit their stops stays <= max_open_risk_pct.
+        if self.max_open_risk_pct > 0 and entry > 0:
+            open_risk = sum(float(p.get("usd_value", 0.0)) * max(0.0, (float(p.get("entry") or 0) - float(p["stop"])) / float(p["entry"]))
+                            if p.get("stop") and p.get("entry") else float(p.get("usd_value", 0.0)) * 0.02
+                            for s, p in self.open_positions.items() if s != intent.symbol)
+            room = self.current_nav * self.max_open_risk_pct - open_risk
+            if room <= 0:
+                veto_reasons.append(f"OPEN_RISK_CAP: open positions already risk ${open_risk:.2f} to their stops "
+                                    f"(cap {self.max_open_risk_pct:.1%} of NAV, ZILLERS_MAX_OPEN_RISK_PCT)")
+            elif approved_usd * stop_distance_pct > room and stop_distance_pct > 0:
+                approved_usd = room / stop_distance_pct
         # Risk-only scaling AFTER every cap: toxic order flow (bar VPIN) or a high-volatility regime shrink
         # the final trade. Clamped to [0, 1], so it can never enlarge a position.
         from cryptoscope.quant.flow_risk import size_multiplier
+        from cryptoscope.desk.meme_coins import size_mult as meme_size_mult
         scale = size_multiplier((intent.metadata or {}).get("features"))
-        mult = min(1.0, max(0.0, float(scale["multiplier"])))
+        meme = meme_size_mult(intent.symbol)          # meme coins: half size (ZILLERS_MEME_SIZE_MULT)
+        if meme < 1.0:
+            scale = {**scale, "reasons": list(scale.get("reasons", [])) + [f"meme coin x{meme:g}"]}
+        mult = min(1.0, max(0.0, float(scale["multiplier"]))) * lesson_mult * meme
         if mult < 1.0:
+            pre_scale_usd = approved_usd
             approved_usd *= mult
             logger.info("[%s] %s size x%.2f (%s)", self.name, intent.symbol, mult, "; ".join(scale["reasons"]))
+            # Small accounts: stacked risk multipliers can push a valid order under the exchange minimum, which
+            # vetoed every trade. Floor it at the minimum order (+2% margin for qty rounding) instead - but only
+            # when that still fits inside every hard cap applied above (per-order, per-coin, portfolio heat).
+            min_floor = float(os.environ.get("ZILLERS_MIN_ORDER_USDT", "5")) * 1.02
+            if approved_usd < min_floor <= pre_scale_usd and os.environ.get("ZILLERS_MIN_ORDER_FLOOR", "1") != "0":
+                approved_usd = min_floor
+                approved_qty = approved_usd / entry
+                logger.info("[%s] %s scaled size floored to the $%.2f exchange minimum", self.name, intent.symbol, min_floor)
         approved_qty = math.floor(min(approved_qty,approved_usd/entry)*100_000_000)/100_000_000
         approved_usd = approved_qty * entry
         risk_usd = approved_qty * abs(entry-stop)
         if not math.isfinite(approved_qty) or approved_qty <= 0:
             veto_reasons.append('INVALID_SIZE: No positive size within limits.')
+        elif approved_usd < (min_order := float(os.environ.get("ZILLERS_MIN_ORDER_USDT", "5"))):
+            # Binance spot refuses orders below its NOTIONAL minimum (5 USDT on most pairs); a paper fill the
+            # exchange would never accept is not simulated either.
+            veto_reasons.append(f"BELOW_MIN_ORDER: ${approved_usd:.2f} is below the exchange minimum of ${min_order:.2f} "
+                                f"(NAV ${self.current_nav:,.2f}, max {self.max_order_pct:.0%} per order)")
 
         decision_status = "VETOED" if veto_reasons else "APPROVED"
+        if decision_status == "APPROVED":
+            self._approved_strategy[intent.symbol] = str(intent.strategy_id or "unknown")
+            self._approved_stop[intent.symbol] = float(stop)
 
         decision = RiskDecision(
             intent_id=intent.intent_id,

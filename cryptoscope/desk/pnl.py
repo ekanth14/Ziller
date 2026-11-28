@@ -184,17 +184,79 @@ def trade_stats(closed: List[Dict[str, Any]], start_nav: float) -> Dict[str, Any
     }
 
 
+def risk_of_ruin(closed: List[Dict[str, Any]], start_nav: float, sims: int = 2000, horizon: int = 100,
+                 seed: int = 7) -> Dict[str, Any]:
+    """Monte Carlo of the account's own trades: draw `horizon` trades at random (with replacement) from the closed
+    trades' returns on equity, `sims` times, and report the spread of outcomes. It shows the range luck alone
+    could produce with the same trade distribution; it does not predict the market."""
+    import random
+    rets = [float(t["pnl_usd"]) / start_nav for t in closed if start_nav > 0]
+    if len(rets) < 20:
+        return {"status": "INSUFFICIENT_DATA", "trades": len(rets), "required": 20}
+    rng = random.Random(seed)
+    finals, dds = [], []
+    for _ in range(sims):
+        eq, peak, dd = 1.0, 1.0, 0.0
+        for _ in range(horizon):
+            eq *= 1 + rng.choice(rets)
+            if eq <= 0:
+                eq, dd = 0.0, -1.0
+                break
+            peak = max(peak, eq)
+            dd = min(dd, eq / peak - 1)
+        finals.append(eq - 1)
+        dds.append(dd)
+    finals.sort()
+    dds.sort()
+    q = lambda xs, p: xs[min(len(xs) - 1, max(0, int(p * len(xs))))]  # noqa: E731
+    return {"status": "OK", "trades_sampled": len(rets), "horizon": horizon, "sims": sims,
+            "final_return": {"p05": q(finals, 0.05), "p50": q(finals, 0.5), "p95": q(finals, 0.95)},
+            "max_drawdown": {"p50": q(dds, 0.5), "p05": q(dds, 0.05)},
+            "p_loss": sum(1 for f in finals if f < 0) / sims,
+            "p_drawdown_20": sum(1 for d in dds if d <= -0.2) / sims,
+            "p_ruin_50": sum(1 for f in finals if f <= -0.5) / sims}
+
+
+def by_hour_weekday(closed: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    """Realised P&L by the UTC hour and weekday each trade CLOSED (the fleet runs 24/7; find hours worth avoiding)."""
+    import datetime as _dt
+    hours: Dict[int, Dict[str, float]] = {}
+    days: Dict[int, Dict[str, float]] = {}
+    for t in closed:
+        d = _dt.datetime.fromtimestamp(float(t["timestamp"]) - float(t.get("duration_seconds") or 0), _dt.timezone.utc)
+        for book, key in ((hours, d.hour), (days, d.weekday())):
+            r = book.setdefault(key, {"trades": 0, "wins": 0, "pnl": 0.0})
+            r["trades"] += 1
+            r["wins"] += float(t["pnl_usd"]) > 0
+            r["pnl"] += float(t["pnl_usd"])
+    names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    return {"by_hour": [{"hour": h, **v, "win_rate": v["wins"] / v["trades"]} for h, v in sorted(hours.items())],
+            "by_weekday": [{"day": names[k], **v, "win_rate": v["wins"] / v["trades"]} for k, v in sorted(days.items())]}
+
+
+def _india_tax(closed: List[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        from cryptoscope.desk.india_tax import summary
+        return summary(closed)
+    except Exception as exc:  # the tax view is informational; the P&L page still renders without it
+        return {"status": "UNAVAILABLE", "error": type(exc).__name__}
+
+
 def build_pnl(runtime_dir: Path, paper_bots: Optional[List[Dict[str, Any]]] = None,
               price: Optional[Callable[[str], float]] = None, start_nav: float = 10_000.0,
-              now: Optional[float] = None) -> Dict[str, Any]:
+              now: Optional[float] = None, since: Optional[float] = None) -> Dict[str, Any]:
+    """`since`: start of the current paper account (cryptoscope/execution/paper_capital.py). Trades opened before
+    it belong to a previous account: they stay in the lists but do not count towards this account's equity."""
     now = time.time() if now is None else now
     runtime_dir = Path(runtime_dir)
     paper_bots = paper_bots or []
 
     with closing(_ro(runtime_dir / "trading_journal.db") or sqlite3.connect(":memory:")) as jr:
         jr.row_factory = sqlite3.Row
-        closed = _rows(jr, "SELECT * FROM positions_closed ORDER BY timestamp")
-        fees = float(_scalar(jr, "SELECT sum(fee_usd) FROM fills", 0.0))
+        all_closed = _rows(jr, "SELECT * FROM positions_closed ORDER BY timestamp")
+        closed = [t for t in all_closed if since is None
+                  or float(t["timestamp"]) - float(t.get("duration_seconds") or 0) >= since]
+        fees = float(_scalar(jr, f"SELECT sum(fee_usd) FROM fills WHERE timestamp >= {float(since or 0)!r}", 0.0))
         recent_fills = _rows(jr, "SELECT timestamp, symbol, side, fill_price, quantity, fee_usd, slippage_pct "
                                  "FROM fills ORDER BY timestamp DESC LIMIT 25")
         funnel = {
@@ -231,8 +293,10 @@ def build_pnl(runtime_dir: Path, paper_bots: Optional[List[Dict[str, Any]]] = No
                 mark = None
         qty, entry = float(p["quantity"]), float(p["entry_price"])
         upnl = (mark - entry) * qty if mark is not None else None
-        unrealized += upnl or 0.0
-        open_positions.append({**p, "mark": mark, "value": mark * qty if mark is not None else None,
+        previous = since is not None and float(p.get("created_at") or 0) < since
+        if not previous:
+            unrealized += upnl or 0.0
+        open_positions.append({**p, "previous_account": previous, "mark": mark, "value": mark * qty if mark is not None else None,
                                "upnl": upnl, "upnl_pct": mark / entry - 1 if mark is not None and entry else None,
                                "to_stop_pct": p["stop_price"] / mark - 1 if mark and p.get("stop_price") else None,
                                "to_target_pct": p["target_price"] / mark - 1 if mark and p.get("target_price") else None})
@@ -259,12 +323,13 @@ def build_pnl(runtime_dir: Path, paper_bots: Optional[List[Dict[str, Any]]] = No
     bots_invested = sum(float((b.get("config") or {}).get("investment") or 0) for b in paper_bots)
     fleet_equity = start_nav + stats["realized"] + unrealized
     return {
-        "status": "OK", "generated_at": now, "start_nav": start_nav,
+        "status": "OK", "generated_at": now, "start_nav": start_nav, "account_since": since,
+        "previous_account_trades": len(all_closed) - len(closed),
         "totals": {
             "net": stats["realized"] + unrealized + bots_pnl,
             "fleet_realized": stats["realized"], "fleet_unrealized": unrealized, "paper_bots": bots_pnl,
             "fees": fees, "fleet_equity": fleet_equity, "fleet_return": fleet_equity / start_nav - 1,
-            "exposure": sum(p["value"] or 0 for p in open_positions),
+            "exposure": sum(p["value"] or 0 for p in open_positions if not p["previous_account"]),
             "bots_invested": bots_invested, "bots_return": bots_pnl / bots_invested if bots_invested else None,
         },
         "periods": periods,
@@ -273,10 +338,13 @@ def build_pnl(runtime_dir: Path, paper_bots: Optional[List[Dict[str, Any]]] = No
         "daily": [{"time": d, "pnl": round(v, 4)} for d, v in sorted(daily.items())],
         "by_symbol": sorted(({"symbol": k, **v} for k, v in by_symbol.items()), key=lambda r: r["pnl"]),
         "meta_label": _meta_label(closed, meta_rows),
+        "india_tax": _india_tax(closed),
+        "risk_of_ruin": risk_of_ruin(closed, start_nav),
+        **by_hour_weekday(closed),
         "by_tier": by_tier(closed, load_tier_log(runtime_dir / "scanner_tiers.jsonl"), start_nav),
         "by_exit_reason": sorted(({"reason": k, **v} for k, v in by_reason.items()), key=lambda r: r["pnl"]),
         "open_positions": open_positions,
-        "recent_trades": [dict(t) for t in closed[-25:]][::-1],
+        "recent_trades": [dict(t) for t in all_closed[-25:]][::-1],
         "recent_fills": recent_fills,
         "paper_bots": [{k: b.get(k) for k in ("id", "kind", "symbol", "status", "equity", "pnl", "pnl_pct",
                                                 "realized", "fees", "fills", "hold_pnl_pct")}

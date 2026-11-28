@@ -51,7 +51,13 @@ QUESTIONS: Dict[str, Dict[str, Any]] = {
 
 
 def enforce_enabled() -> bool:
-    return os.environ.get("ZILLERS_META_ENFORCE", "0") == "1"
+    env = os.environ.get("ZILLERS_META_ENFORCE")
+    if env in ("0", "1"):                            # the operator's explicit choice wins
+        return env == "1"
+    try:                                             # else: the learning agent's evidence (learning/decision_model.py)
+        return bool(json.loads((RUNTIME_FILE.parent / "meta_enforce.json").read_text(encoding="utf-8")).get("enforce"))
+    except (OSError, ValueError):
+        return False
 
 
 def min_probability() -> float:
@@ -122,8 +128,10 @@ class MetaLabeler:
     """HTTP client for the sidecar. `assess()` never raises; on any problem it returns no opinion."""
 
     def __init__(self, url: Optional[str] = None, token: Optional[str] = None, timeout: float = 20.0,
-                 runtime_file: Path = RUNTIME_FILE):
-        self.url, self.token, self.timeout, self.runtime_file = url, token, timeout, runtime_file
+                 runtime_file: Optional[Path] = None):
+        # resolved at construction (not import) so tests can point the client away from a running sidecar
+        self.url, self.token, self.timeout = url, token, timeout
+        self.runtime_file = runtime_file or RUNTIME_FILE
 
     def _endpoint(self):
         if self.url and self.token:

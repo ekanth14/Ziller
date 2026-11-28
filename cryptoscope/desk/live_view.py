@@ -109,8 +109,11 @@ def _one(conn, sql, args=()) -> Optional[Dict[str, Any]]:
     return r[0] if r else None
 
 
-def coin_book(runtime_dir: Path, symbol: str, fills_limit: int = 40) -> Dict[str, Any]:
-    """Everything the journal knows about one coin: open position, fills, closed trades, last decisions."""
+def coin_book(runtime_dir: Path, symbol: str, fills_limit: int = 40, since: Optional[float] = None) -> Dict[str, Any]:
+    """Everything the journal knows about one coin: open position, fills, closed trades, last decisions.
+
+    `since`: start of the current paper account (cryptoscope/execution/paper_capital.py). Realised P&L, wins and
+    fees count only trades opened after it; earlier trades stay listed as history of the previous account."""
     runtime_dir = Path(runtime_dir)
     with closing(_ro(runtime_dir / "orchestrator_execution.db") or sqlite3.connect(":memory:")) as ex, \
             closing(_ro(runtime_dir / "trading_journal.db") or sqlite3.connect(":memory:")) as jr:
@@ -148,28 +151,37 @@ def coin_book(runtime_dir: Path, symbol: str, fills_limit: int = 40) -> Dict[str
                     "target": pos["target_price"],
                     "opened_at": float(open_buys[0]["timestamp"]) if open_buys else pos["created_at"], "mode": pos["mode"],
                     "entry_fees": fees, "fills": len(open_buys) or 1}
-    wins = [c for c in closed if float(c["pnl_usd"]) > 0]
+    if position is not None and since is not None:
+        position["previous_account"] = float(position["opened_at"] or 0) < since
+    mine = [c for c in closed if since is None or float(c["timestamp"]) - float(c.get("duration_seconds") or 0) >= since]
+    wins = [c for c in mine if float(c["pnl_usd"]) > 0]
     return {
         "symbol": symbol, "position": position,
-        "realized": sum(float(c["pnl_usd"]) for c in closed), "closed_trades": len(closed), "wins": len(wins),
-        "fees_total": sum(float(f["fee_usd"] or 0) for f in fills),
+        "realized": sum(float(c["pnl_usd"]) for c in mine), "closed_trades": len(mine), "wins": len(wins),
+        "previous_account": {"closed_trades": len(closed) - len(mine),
+                             "realized": sum(float(c["pnl_usd"]) for c in closed) - sum(float(c["pnl_usd"]) for c in mine)},
+        "fees_total": sum(float(f["fee_usd"] or 0) for f in fills if since is None or float(f["timestamp"]) >= since),
         "closed": closed[:20], "fills": fills,
         "last": {"signal": signal, "debate": debate, "meta": meta, "risk": risk},
         "counts": counts,
     }
 
 
-def _status(book: Dict[str, Any]) -> str:
+def _status(book: Dict[str, Any], fleet_started: Optional[float] = None) -> str:
+    """IN POSITION, BLOCKED (the latest risk veto) or WATCHING. A veto from before this fleet run started (an old
+    session or a previous paper account) is stale: the coin is WATCHING until the fleet decides on it again."""
     if book["position"]:
         return "IN POSITION"
     risk = (book["last"] or {}).get("risk") or {}
+    if fleet_started and float(risk.get("timestamp") or 0) < float(fleet_started):
+        return "WATCHING"
     if risk.get("decision") == "VETOED" and risk.get("veto_reasons"):
         return "BLOCKED: " + str(risk["veto_reasons"]).split(";")[0].split(":")[0][:40]
     return "WATCHING"
 
 
 def build_live(runtime_dir: Path, fleet_status: Dict[str, Any], prices: PriceCache, now: Optional[float] = None,
-               with_detail: Optional[str] = None) -> Dict[str, Any]:
+               with_detail: Optional[str] = None, since: Optional[float] = None) -> Dict[str, Any]:
     """Overview of every coin the fleet trades (plus any coin still held), with live marks and P&L."""
     now = time.time() if now is None else now
     runtime_dir = Path(runtime_dir)
@@ -184,10 +196,10 @@ def build_live(runtime_dir: Path, fleet_status: Dict[str, Any], prices: PriceCac
     day = prices.day_stats(symbols)
     coins, tot = [], {"invested": 0.0, "value": 0.0, "upnl": 0.0, "realized": 0.0, "fees": 0.0}
     for sym in symbols:
-        book = coin_book(runtime_dir, sym)
+        book = coin_book(runtime_dir, sym, since=since)
         px = marks.get(sym)
         p = book["position"]
-        row = {"symbol": sym, "price": px, "status": _status(book), "traded_by_fleet": sym in (fleet_status.get("symbols") or []),
+        row = {"symbol": sym, "price": px, "status": _status(book, fleet_status.get("started_at") if running else None), "traded_by_fleet": sym in (fleet_status.get("symbols") or []),
                "change_24h": (px / day[sym]["open"] - 1) if px and sym in day and day[sym]["open"] else None,
                "realized": book["realized"], "closed_trades": book["closed_trades"], "wins": book["wins"],
                "last": book["last"], "counts": book["counts"]}
@@ -201,9 +213,10 @@ def build_live(runtime_dir: Path, fleet_status: Dict[str, Any], prices: PriceCac
                        to_stop=(p["stop"] / px - 1) if px and p["stop"] else None,
                        to_target=(p["target"] / px - 1) if px and p["target"] else None,
                        held_s=now - float(p["opened_at"] or now))
-            tot["invested"] += cost + p["entry_fees"]
-            tot["value"] += value or 0
-            tot["upnl"] += net or 0
+            if not p.get("previous_account"):          # a previous account's position is shown, not totalled
+                tot["invested"] += cost + p["entry_fees"]
+                tot["value"] += value or 0
+                tot["upnl"] += net or 0
         tot["realized"] += book["realized"]
         tot["fees"] += book["fees_total"]
         if with_detail == sym:
@@ -213,6 +226,7 @@ def build_live(runtime_dir: Path, fleet_status: Dict[str, Any], prices: PriceCac
     return {"status": "OK", "generated_at": now, "running": running, "mode": fleet_status.get("mode"),
             "paused": bool(fleet_status.get("paused")), "pause_reason": fleet_status.get("pause_reason") or "",
             "started_at": fleet_status.get("started_at"), "symbols": symbols, "coins": coins,
+            "account_since": since,
             "totals": {**tot, "net": tot["upnl"] + tot["realized"], "in_position": sum(1 for c in coins if c.get("position")),
                        "coins": len(coins)},
             "price_error": prices.error}

@@ -1,6 +1,7 @@
 """OrchestratorEngine: Master coordinator orchestrating the 10 micro-bots of ZILLERS."""
 
 import asyncio
+import os
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -57,20 +58,40 @@ class OrchestratorEngine:
         self.debate_bot = DebateBot(self.bus)
         self.risk_bot = RiskBot(
             self.bus,
-            initial_nav=10000.0,
+            # paper account size (python -m cryptoscope.execution.paper_capital --inr 3000); 10,000 USDT by default
+            initial_nav=__import__("cryptoscope.execution.paper_capital", fromlist=["capital_usdt"]).capital_usdt(),
+            # per-order / per-coin limits (fractions of NAV); defaults 5 % / 15 %. Raising them is the operator's call.
+            max_order_pct=__import__("cryptoscope.execution.paper_capital", fromlist=["limit"]).limit("max_order_pct", 0.05),
+            max_per_coin_pct=__import__("cryptoscope.execution.paper_capital", fromlist=["limit"]).limit("max_per_coin_pct", 0.15),
+            account_since=__import__("cryptoscope.execution.paper_capital", fromlist=["account_start"]).account_start(),
+            # per-strategy controllers, editable live from the Bots page (Hummingbot V2 idea)
+            controllers=__import__("cryptoscope.execution.controllers", fromlist=["Controllers"]).Controllers(
+                self.work_dir / "controllers.json"),
             max_daily_loss_pct=0.03,
             max_drawdown_pct=0.10,
             # Breaker state survives restarts for exchange-connected modes only
             state_path=str(self.work_dir / "risk_state.json") if self.mode in {"TESTNET", "LIVE"} else None,
             protections=ProtectionManager(state_path=str(self.work_dir / "protections.json")),
             market_filters=__import__("cryptoscope.quant.market_filters", fromlist=["default_filters"]).default_filters(),
+            # what the learning agent learned from past decisions (veto / shrink only); ZILLERS_LESSONS=0 turns it off
+            lessons=None if os.environ.get("ZILLERS_LESSONS", "1") == "0" else
+            __import__("cryptoscope.learning.guard", fromlist=["LessonGuard"]).LessonGuard(self.work_dir / "lessons.json"),
         )
+        # Paper test mode (python -m cryptoscope.execution.paper_capital --test-mode on): PAPER only, lifts entry caps
+        # and filters (incl. loss breakers and debate vetoes) so strategies can be tested; each trade's stop, the kill
+        # switch and the LIVE lock stay. See paper_test_mode.py.
+        from cryptoscope.execution import paper_capital as _pc, paper_test_mode as _ptm
+        self.paper_test_mode = _ptm.applies(self.mode, _pc.is_test_mode())
+        if self.paper_test_mode:
+            logger.warning("PAPER TEST MODE: %s", "; ".join(_ptm.relax(self.risk_bot, self.debate_bot, len(self.symbols))))
         self.execution_bot = ExecutionBot(
             self.bus,
             mode=self.mode,
             db_path=str(self.work_dir / "orchestrator_execution.db"),
             fill_realism=True,     # bid/ask fills, gap-aware stops, spread guard (QuantConnect LEAN fill models)
         )
+        # same controllers as RiskBot: per-strategy scale-out switch set by the learning agent (learning/adapt.py)
+        self.execution_bot.controllers = self.risk_bot.controllers
         self.journal_bot = JournalBot(
             self.bus,
             db_path=str(self.work_dir / "trading_journal.db")

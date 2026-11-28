@@ -10,6 +10,9 @@ password re-entry). Every command is audited in the queue table with its outcome
 - MODIFY {symbol, stop, target}: move a PAPER position's stop / target (TESTNET stops live on the exchange).
 - PAUSE / RESUME: stop / restart NEW bot entries; exits keep running.
 - ADD_SYMBOLS / REMOVE_SYMBOLS {symbols}: change the coins the fleet watches and trades, live.
+- TV_SIGNAL {action, symbol, strategy, stop_pct, target_pct}: a TradingView alert (desk/tradingview.py). A buy becomes
+  an ordinary trade idea "tradingview:<strategy>" that goes through the debate, analysts, controller and risk limits
+  like any bot idea (it is NOT marked manual); a close only closes a position the same TradingView strategy opened.
 """
 from __future__ import annotations
 
@@ -41,9 +44,11 @@ class CommandBot(BaseBot):
         self.control_file = Path(control_file)
         self.poll_seconds = poll_seconds
         self.awaiting: Dict[str, tuple] = {}            # intent_id -> (command id, submitted_at)
+        self.awaiting_timeout: Dict[str, float] = {}     # intent_id -> seconds to wait (TV ideas wait for the debate)
         self.handled = 0
         self.subscribe(RiskDecision)
         self.subscribe(Fill)
+        self.subscribe(DebateResult)
 
     # ------------------------------------------------------------------ loop
     async def run(self) -> None:
@@ -59,7 +64,11 @@ class CommandBot(BaseBot):
             await asyncio.sleep(self.poll_seconds)
 
     async def on_event(self, event: BaseEvent) -> None:
-        if isinstance(event, RiskDecision) and event.intent_id in self.awaiting:
+        if isinstance(event, DebateResult) and event.intent_id in self.awaiting and event.verdict != "APPROVE":
+            cid, _ = self.awaiting.pop(event.intent_id)
+            self.awaiting_timeout.pop(event.intent_id, None)
+            self.queue.mark(cid, "FAILED", f"Debate rejected the idea: {(event.bear_thesis or event.risk_summary)[:300]}")
+        elif isinstance(event, RiskDecision) and event.intent_id in self.awaiting:
             if event.decision != "APPROVED":
                 cid, _ = self.awaiting.pop(event.intent_id)
                 reasons = "; ".join(event.veto_reasons) if isinstance(event.veto_reasons, list) else str(event.veto_reasons)
@@ -73,8 +82,9 @@ class CommandBot(BaseBot):
     def _expire_waiting(self, timeout: float = 45.0) -> None:
         now = time.time()
         for iid, (cid, at) in list(self.awaiting.items()):
-            if now - at > timeout:
+            if now - at > self.awaiting_timeout.get(iid, timeout):
                 self.awaiting.pop(iid)
+                self.awaiting_timeout.pop(iid, None)
                 self.queue.mark(cid, "FAILED", "Approved by risk but not filled (spread above the limit, position "
                                                "already open, or halted) - see the fleet log")
 
@@ -129,6 +139,38 @@ class CommandBot(BaseBot):
         await self.emit(DebateResult(intent_id=intent.intent_id, symbol=sym, verdict="APPROVE", conviction_score=10.0,
                                      bull_thesis="Manual operator order", bear_thesis="",
                                      risk_summary="MANUAL: LLM debate skipped by the operator", fallback_used=False))
+        return None
+
+    async def _tv_signal(self, p, cmd):
+        sym, sid = str(p["symbol"]).upper(), "tradingview:" + str(p["strategy"])
+        if p["action"] == "close":
+            if sym not in self.execution_bot.active_positions:
+                raise CommandError(f"No open position in {sym}")
+            opener = getattr(self.risk_bot, "position_strategy", {}).get(sym)
+            if opener != sid:
+                raise CommandError(f"{sym} was opened by {opener or 'another strategy'}, not {sid}; not closed")
+            price = await asyncio.to_thread(self._price, sym)
+            if not await self.execution_bot.close_position_now(sym, price, "TV_CLOSE"):
+                raise CommandError(f"Could not close {sym} (see the fleet log)")
+            return f"Closed {sym} at market ({sid})"
+        stop_pct, target_pct = float(p["stop_pct"]), float(p["target_pct"])
+        if not 0.005 <= stop_pct <= 0.2 or not 0.002 <= target_pct <= 1.0:
+            raise CommandError("Invalid stop or target")
+        if sym in self.execution_bot.active_positions:
+            raise CommandError(f"{sym} position already open")
+        if self.strategy_bot.is_paused:
+            raise CommandError("Bot entries are paused")
+        if sym not in self.data_bot.symbols:             # watch it so its stop / target are enforced
+            self.data_bot.symbols.append(sym)
+        price = await asyncio.to_thread(self._price, sym)
+        intent = TradeIntent(strategy_id=sid, symbol=sym, direction="BUY", entry_price=price,
+                             stop_loss=float(f"{price * (1 - stop_pct):.8g}"),
+                             take_profit=float(f"{price * (1 + target_pct):.8g}"), horizon_bars=0,
+                             reasons=[f"TradingView alert {p['strategy']}"],
+                             metadata={"source": "tradingview", "features": {}})
+        self.awaiting[intent.intent_id] = (cmd["id"], time.time())
+        self.awaiting_timeout[intent.intent_id] = 300.0   # the LLM debate can take 60-180 s on CPU
+        await self.emit(intent)          # DebateBot runs its pre-checks + debate; RiskBot applies every limit
         return None
 
     async def _close(self, p, cmd):

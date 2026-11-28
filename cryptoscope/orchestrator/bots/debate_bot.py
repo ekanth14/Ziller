@@ -48,6 +48,12 @@ class DebateBot(BaseBot):
         self.meta_labeler = MetaLabeler(timeout=float(os.environ.get("ZILLERS_META_TIMEOUT_SEC", "20")))
         self.meta_timeout = float(os.environ.get("ZILLERS_META_TIMEOUT_SEC", "20")) + 5.0
         self.meta_answered_count: int = 0
+        # News + fundamental analysts (TradingAgents idea): veto-only, deterministic, cached. ZILLERS_ANALYSTS=0 = off.
+        self.analysts = None
+        if os.environ.get("ZILLERS_ANALYSTS", "1") != "0":
+            from cryptoscope.agents.analyst_team import AnalystTeam
+            self.analysts = AnalystTeam()
+        self.analyst_vetoes: int = 0
 
         self.subscribe(RiskPreApproved)
         self.subscribe(TradeIntent)
@@ -132,6 +138,7 @@ class DebateBot(BaseBot):
 
         # THX-02 / Laya meta-label check runs alongside the LLM debate; it never delays or blocks it.
         meta_task = asyncio.ensure_future(self._meta_assess(pre))
+        analyst_task = asyncio.ensure_future(asyncio.to_thread(self.analysts.assess, symbol)) if self.analysts else None
 
         try:
             debate_task = asyncio.to_thread(
@@ -174,12 +181,28 @@ class DebateBot(BaseBot):
             fallback_used = True
             logger.error("[%s] Deliberation error for %s: %s. Defaulting to REJECT.", self.name, symbol, exc)
 
+        team = None
+        if analyst_task is not None:
+            try:
+                team = await asyncio.wait_for(analyst_task, timeout=max(1.0, 12.0 - (time.time() - t0)))
+            except Exception:
+                analyst_task.cancel()
+                team = {"vetoes": [], "reports": [{"role": "analysts", "opinion": None, "detail": "timeout"}]}
+            notes = "; ".join(f"{r.get('role')}: {r.get('veto') or r.get('opinion') or r.get('detail')}" for r in team["reports"])
+            risk = f"{risk} | Analysts: {notes}"[:1500]
+            if verdict == "APPROVE" and team["vetoes"]:          # veto-only: never turns a REJECT into an APPROVE
+                self.analyst_vetoes += 1
+                verdict = "REJECT"
+                bear = f"{bear} | Analyst veto: {'; '.join(team['vetoes'])}"[:1500]
+                logger.info("[%s] Analyst veto for %s: %s", self.name, symbol, "; ".join(team["vetoes"]))
         latency_ms = (time.time() - t0) * 1000.0
         try:
             meta = await asyncio.wait_for(meta_task, timeout=max(1.0, self.meta_timeout - (time.time() - t0)))
         except Exception:
             meta_task.cancel()
             meta = {"errors": {"sidecar": "timeout"}}
+        if team is not None:
+            meta = {**(meta or {}), "analysts": team}
         result_event = DebateResult(
             intent_id=intent_id,
             symbol=symbol,

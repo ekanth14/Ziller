@@ -56,19 +56,39 @@ def fit_jump_model(X: np.ndarray, lam: float = 50.0, k: int = 2, iters: int = 20
 
 
 def online_bull_states(close: Sequence[float], lam: float = 50.0, refit: int = 20, warmup: int = 150, decode_window: int = 60,
-                       w: int = 10) -> List[Optional[int]]:
-    """1 = bull, 0 = bear, None before warm-up. State at t uses closes[0..t] only."""
+                       w: int = 10, fit_window: Optional[int] = None,
+                       times: Optional[Sequence[float]] = None) -> List[Optional[int]]:
+    """1 = bull, 0 = bear, None before warm-up. State at t uses closes[0..t] only.
+
+    Defaults (expanding fit window, refit every `refit` bars counted from the first bar) depend on where the
+    data starts, so the same bar can get a different state from a rolling window than from a full history.
+    For a start-independent model pass both:
+      fit_window  fit on the last `fit_window` feature rows only (a fixed-length trailing window), and
+      times       bar open times; refits then happen on calendar-anchored bars (bar number since the epoch
+                  divisible by `refit`) instead of every `refit` bars from the start.
+    With both, any two runs that each hold `fit_window + w` bars before a refit produce identical states from
+    that refit on (checked by cryptoscope/desk/bias_check.py's startup analysis)."""
     n = len(close)
     out: List[Optional[int]] = [None] * n
     theta = mu = sd = None
     bull = 0
+    anchored = times is not None and fit_window is not None and n > 1
+    if anchored:
+        dt = float(np.median(np.diff(np.asarray(times, float)))) or 1.0
+        warmup = max(warmup, fit_window + w + 1)                             # a full fit window before the first fit
     for t in range(warmup, n):
-        if (t - warmup) % refit == 0:
-            raw = _raw_features(close[: t + 1], w)
+        due = (int(round(float(times[t]) / dt)) % refit == 0) if anchored else (t - warmup) % refit == 0
+        if due or (theta is None and not anchored):
+            lo = max(0, t - fit_window - w) if fit_window else 0
+            raw = _raw_features(close[lo: t + 1], w)
+            if fit_window:
+                raw = raw[-fit_window:]
             mu, sd = raw.mean(0), raw.std(0) + 1e-12                         # scaling fixed at fit time
             states, theta = fit_jump_model((raw - mu) / sd, lam)
             bull = int(np.argmax(theta[:, 0]))                                # higher mean-return centroid
             out[t] = int(states[-1] == bull)
+            continue
+        if theta is None:                                                     # anchored: waiting for the first refit bar
             continue
         # Between refits: decode a trailing window with the fitted centroids. The last state of that path
         # uses bars <= t only, and evidence can accumulate over several bars to pay the switching penalty.

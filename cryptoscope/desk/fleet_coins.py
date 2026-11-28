@@ -60,9 +60,10 @@ def save(pinned: List[str], scanner_picks: int, actor: str, path: Optional[Path]
     return doc
 
 
-def merge(pinned: List[str], scanner_top: List[str], picks: int) -> List[str]:
-    """Pinned coins first, then the scanner's best `picks`, no duplicates, capped at MAX_FLEET_SYMBOLS."""
-    out = list(dict.fromkeys(pinned))
+def merge(pinned: List[str], scanner_top: List[str], picks: int, memes: Optional[List[str]] = None) -> List[str]:
+    """Pinned coins first, then the meme sleeve (desk/meme_coins.py), then the scanner's best `picks`, no duplicates,
+    capped at MAX_FLEET_SYMBOLS."""
+    out = list(dict.fromkeys(list(pinned) + list(memes or [])))
     for s in scanner_top[:picks]:
         if s not in out:
             out.append(s)

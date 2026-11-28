@@ -92,7 +92,12 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         self.fill_realism = bool(fill_realism)
         self.fill_cfg = fill_model.settings()
         self.book = fill_model.BookSource() if self.fill_realism else None
+        self.depth = fill_model.DepthSource() if self.fill_realism else None
         self.spread_skips = 0
+        self.thin_book_skips = 0
+        self.maker_unfilled = 0
+        self._maker_pending: set = set()
+        self._maker_filled: Dict[str, float] = {}
 
         # Binance Spot Testnet client for TESTNET mode
         self.binance_client = BinanceTestnetClient(
@@ -329,6 +334,23 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         elif isinstance(event, MarketUpdate):
             await self._check_position_exits(event)
 
+    async def _rest_maker_entry(self, risk, intent, symbol: str, limit: float) -> None:
+        """Rest a paper limit buy at the best bid; enter only if the market trades through it in time (Hummingbot idea)."""
+        from cryptoscope.execution.fill_model import wait_for_maker
+        try:
+            filled = await asyncio.to_thread(wait_for_maker, lambda: self.book.quote(symbol), limit,
+                                             float(self.fill_cfg.get("maker_wait_s", 60.0)))
+        finally:
+            self._maker_pending.discard(symbol)
+        if not filled:
+            self.maker_unfilled += 1
+            logger.info("[%s] Maker entry for %s not filled at %.8g within %.0f s: skipped (no fee, no slippage)",
+                        self.name, symbol, limit, float(self.fill_cfg.get("maker_wait_s", 60.0)))
+            return
+        self._maker_filled[intent.intent_id] = limit
+        logger.info("[%s] Maker entry for %s filled at %.8g (saved the spread)", self.name, symbol, limit)
+        await self._execute_approved_trade(risk)
+
     async def _execute_approved_trade(self, risk: RiskDecision) -> None:
         if self.halt_state.snapshot()['halted']:
             return
@@ -386,16 +408,42 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
 
         try:
             executed_price = price
-            if self.fill_realism and self.mode == "PAPER" and self.book is not None:
-                from cryptoscope.execution.fill_model import market_fill, spread_ok
+            prefilled = self._maker_filled.pop(intent.intent_id, None)
+            if prefilled is not None:
+                executed_price = prefilled                       # a resting limit order that the market filled
+            elif self.fill_realism and self.mode == "PAPER" and self.book is not None and self.fill_cfg.get("entry_mode") == "maker":
+                if symbol in self._maker_pending:
+                    return
                 quote = await asyncio.to_thread(self.book.quote, symbol)
+                if not quote:
+                    logger.warning("[%s] No book for %s: maker entry skipped", self.name, symbol)
+                    return
+                self._maker_pending.add(symbol)
+                asyncio.ensure_future(self._rest_maker_entry(risk, intent, symbol, quote[0]))
+                return
+            if prefilled is None and self.fill_realism and self.mode == "PAPER" and self.book is not None:
+                from cryptoscope.execution.fill_model import depth_fill, market_fill, spread_ok
+                # L2 depth first (nautilus_trader-style book walk for the order's size), best bid/ask as fallback
+                book = await asyncio.to_thread(self.depth.book, symbol) if self.depth is not None else None
+                quote = (book["bids"][0][0], book["asks"][0][0]) if book else await asyncio.to_thread(self.book.quote, symbol)
                 ok, spread = spread_ok(quote, self.fill_cfg["max_entry_spread"])
                 if not ok:
                     self.spread_skips += 1
                     logger.warning("[%s] Skipping %s entry: spread %.3f%% above %.3f%% (LEAN SpreadExecutionModel)",
                                    self.name, symbol, spread * 100, self.fill_cfg["max_entry_spread"] * 100)
                     return
-                executed_price = market_fill("BUY", price, quote, self.fill_cfg["slippage"])
+                if book:
+                    fill = depth_fill("BUY", float(qty), book, price, self.fill_cfg["slippage"])
+                    if fill["impact"] is not None and fill["impact"] > self.fill_cfg["max_entry_impact"]:
+                        self.thin_book_skips += 1
+                        logger.warning("[%s] Skipping %s entry: filling %.6g would cost %.3f%% over mid (%d levels, "
+                                       "%.0f%% beyond the visible book); limit %.3f%%", self.name, symbol, float(qty),
+                                       fill["impact"] * 100, fill["levels"], (fill["beyond_book"] or 0) * 100,
+                                       self.fill_cfg["max_entry_impact"] * 100)
+                        return
+                    executed_price = fill["price"]
+                else:
+                    executed_price = market_fill("BUY", price, quote, self.fill_cfg["slippage"])
             stop_order_id = None if self.mode == 'TESTNET' else f"paper_stop_{int(time.time()*1000)}"
 
             # Check mock order executor hook if set for failure injection testing
@@ -412,7 +460,7 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                 stop_order_id=testnet_position.get('stop_order_id')
 
             # Execute Entry Order accounting
-            fee = testnet_position.get('commission_by_asset',{}).get(testnet_position['quote_asset'],0.) if self.mode=='TESTNET' else qty * executed_price * 0.001
+            fee = testnet_position.get('commission_by_asset',{}).get(testnet_position['quote_asset'],0.) if self.mode=='TESTNET' else qty * executed_price * float(self.fill_cfg.get("fee", 0.001))
             fill_id = f"fill_{int(time.time()*1000)}"
 
             # Place exchange-level protective stop-loss order
@@ -451,6 +499,7 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                 "expires_at": (time.time() + int(intent.horizon_bars) * 900)
                 if isinstance(getattr(intent, "horizon_bars", 16), (int, float)) and intent.horizon_bars > 0 else None,
                 "peak": executed_price,
+                "strategy_id": str(getattr(intent, "strategy_id", "") or ""),
             }
             if self.mode=='TESTNET':pos_data.update(testnet_position)
             self.active_positions[symbol] = pos_data
@@ -514,6 +563,8 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
             if new_stop > stop:
                 pos["stop_price"] = stop = new_stop
                 self._save_position_db(pos)
+            self._maybe_scale_out(pos, curr_price)
+            stop = pos["stop_price"]
             decision = long_exit(curr_price, stop, target, pos.get("expires_at"), now, self.fill_cfg["slippage"])
             if decision:
                 exit_triggered, (exit_reason, exit_price) = True, decision
@@ -548,8 +599,13 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                 qty=pos.get('closed_quantity',qty)
             pnl_usd = (exit_price - entry) * qty if side == "BUY" else (entry - exit_price) * qty
             if self.mode != 'TESTNET':
-                # software modes: subtract the same 0.1% fee used for entry accounting on both legs
-                pnl_usd -= 0.001 * (entry * qty + exit_price * qty)
+                # software modes: subtract the same fee used for entry accounting on both legs (0.1 %, 0.075 % with BNB)
+                pnl_usd -= float(self.fill_cfg.get("fee", 0.001)) * (entry * qty + exit_price * qty)
+            part = pos.get("scaled_out")
+            if part:                                   # half was already sold at the first target (paper scale-out)
+                pnl_usd += float(part["pnl_usd"])
+                exit_price = (exit_price * qty + float(part["price"]) * float(part["qty"])) / (qty + float(part["qty"]))
+                qty += float(part["qty"])
             pnl_pct = ((exit_price - entry) / entry) * 100.0 if side == "BUY" else ((entry - exit_price) / entry) * 100.0
 
             closed = PositionClosed(
@@ -568,6 +624,36 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
             self._remove_position_db(sym)
             logger.info("[%s] Position %s CLOSED via %s @ %.4f (PnL: $%.2f, %.2f%%)", self.name, sym, exit_reason, exit_price, pnl_usd, pnl_pct)
             await self.emit(closed)
+
+    def _maybe_scale_out(self, pos: Dict[str, Any], price: float) -> None:
+        """Paper scale-out (learning/adapt.py turns it on per strategy when replays show it helps): at half-way to
+        the target sell half and move the stop to break-even after fees. One close event is still emitted at the
+        end, with the combined P&L and the average exit price."""
+        if pos.get("scaled_out") or pos.get("side") != "BUY" or self.mode != "PAPER":
+            return
+        ctl = getattr(self, "controllers", None)
+        sid = pos.get("strategy_id") or ""
+        if ctl is None or not sid:
+            return
+        try:
+            if not ctl.get(sid).get("scale_out"):
+                return
+        except Exception:
+            return
+        entry, target, qty = float(pos["entry_price"]), float(pos["target_price"]), float(pos["quantity"])
+        first = entry + 0.5 * (target - entry)
+        if price < first or qty <= 0:
+            return
+        half = math.floor(qty / 2 * 1e8) / 1e8
+        if half <= 0:
+            return
+        px = price * (1 - self.fill_cfg.get("slippage", 0.0))
+        fee = float(self.fill_cfg.get("fee", 0.001))
+        pos["scaled_out"] = {"qty": half, "price": px, "pnl_usd": (px - entry) * half - fee * (entry + px) * half, "at": time.time()}
+        pos["quantity"] = qty - half
+        pos["stop_price"] = max(float(pos["stop_price"]), entry * (1 + 2 * fee))
+        self._save_position_db(pos)
+        logger.info("[%s] %s scale-out: sold %.8g of %.8g at %.6g, stop to break-even", self.name, pos["symbol"], half, qty, px)
 
     async def close_position_now(self, symbol: str, price: float, reason: str = "MANUAL_CLOSE") -> bool:
         """Operator close at market (PAPER fill / TESTNET confirmed close). True once the position is gone."""

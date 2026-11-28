@@ -32,6 +32,39 @@ Candidates added from the research review (all long-only, same backtest):
   Hull MA trend    long while close > HMA(55) and HMA rising
   KAMA trend       long while close > KAMA(10, 2, 30) and KAMA rising
   Vortex           long while VI+(14) > VI-(14)
+Catalog additions (2026-11-23, docs/QUANT_CATALOG.md; all long-only, closed bars, same gate):
+  TRIX / KST / PPO / TSI / KVO crosses   long while the oscillator is above its signal line (PPO also > 0)
+  Williams %R      enter %R(14) < -90 with close > SMA100; exit %R > -20
+  Ultimate osc.    enter UO(7,14,28) < 30; exit UO > 60
+  Fisher cross     enter Fisher(9) crosses above its signal below -1.5; exit when it crosses back below
+  Coppock turn     enter Coppock(11,14,10) turns up below 0; exit when it turns down
+  Schaff (STC)     enter STC crosses above 25; exit STC crosses below 75
+  TTM squeeze      enter on the first bar out of a squeeze with momentum > 0 and rising; exit momentum falls
+  Chop-filtered    EMA 12/26 cross only while Choppiness(14) < 38.2 (trending market)
+  Efficiency ratio long while Kaufman ER(10) > 0.5 and close > SMA20
+  Linear regression long while the 20-bar regression slope > 0 and close > the regression line
+  Turtle system 2  enter close > highest high(55); exit close < lowest low(20)
+  Dual Thrust      range = max(HH-LC, HC-LL) of 4 bars; enter close > open + 0.5 range; exit close < open - 0.5 range or 5 bars
+  OBV trend        long while OBV > EMA20(OBV) and close > EMA50
+  Chaikin MF       enter CMF(20) > 0.05 with close > SMA50; exit CMF < 0
+  Elder ray        long while EMA13 is rising and bull power > 0
+  RSI divergence   enter when close makes a 14-bar low but RSI(14) is above its value at the previous low; exit RSI > 60 or 10 bars
+  Turtle soup      enter when a bar breaks the prior 20-bar low and closes back above it; exit after 5 bars or close > SMA10
+  Bull engulfing   enter on a bullish engulfing candle after 3 lower closes; exit after 5 bars
+  Hammer at low    enter on a hammer (lower wick >= 2x body, small upper wick) at a 20-bar low; exit after 5 bars
+  Laguerre RSI     enter LRSI crosses above 0.15; exit LRSI > 0.85
+  VWMA trend       long while VWMA(20) > SMA(20) and close > VWMA(20) (volume confirms price)
+  QQE cross        long while QQE(14,5) line > its RSI-MA and > 50
+  Supertrend + ADX Supertrend(7,3) long and ADX(14) > 20
+  MACD histogram   enter histogram turns up below zero; exit it turns down
+  Momentum + vol filter  long while 20-bar ROC > 0 and 20-bar realised vol below its 100-bar median
+Short-term scalpers (meant for 1m / 5m bars; small target, quick exit; same gate, so none trades until it passes):
+  VWAP bounce      enter close < VWAP30 - 1.5 sd and RSI(3) < 15 while EMA200 is rising; exit close >= VWAP30 or 6 bars
+  EMA pullback     EMA9 > EMA21 > EMA50; enter when the previous bar's low touched EMA21 and close is back above EMA9;
+                   exit close < EMA21 or 8 bars
+  Micro breakout   enter close > highest high(12) with volume > 2x median volume(30) and close > EMA50; exit close < EMA9
+                   or 4 bars
+  RSI-2 snapback   enter RSI(2) < 5 with close > EMA200; exit RSI(2) > 60 or 5 bars
   (Donchian, Bollinger, Keltner, Supertrend, Ichimoku and TS momentum above are gate candidates too.)
 
 Promotion gate (per candidate, same candles):
@@ -137,10 +170,10 @@ def _hold(enter: Callable[[int], bool], exit_: Callable[[int], bool], n: int, st
 
 
 # --------------------------------------------------------------------------- strategies
-def s_ema_cross(c):
+def s_ema_cross(c, fast=12, slow=26):
     cl = [b["close"] for b in c]
-    f, s = ema(cl, 12), ema(cl, 26)
-    return [1 if i >= 26 and f[i] > s[i] else 0 for i in range(len(c))]
+    f, s = ema(cl, fast), ema(cl, slow)
+    return [1 if i >= slow and f[i] > s[i] else 0 for i in range(len(c))]
 
 
 def s_macd_trend(c):
@@ -150,22 +183,23 @@ def s_macd_trend(c):
     return [1 if i >= 100 and macd[i] > sig[i] and cl[i] > trend[i] else 0 for i in range(len(c))]
 
 
-def s_donchian(c):
+def s_donchian(c, entry=20, exit=10):
     hi, lo, cl = [b["high"] for b in c], [b["low"] for b in c], [b["close"] for b in c]
-    return _hold(lambda i: cl[i] > max(hi[i - 20:i]), lambda i: cl[i] < min(lo[i - 10:i]), len(c), 20)
+    return _hold(lambda i: cl[i] > max(hi[i - entry:i]), lambda i: cl[i] < min(lo[i - exit:i]), len(c),
+                 max(entry, exit))
 
 
-def s_bollinger(c):
+def s_bollinger(c, n=20, k=2.0):
     cl = [b["close"] for b in c]
-    m, sd = sma(cl, 20), stdev(cl, 20)
-    return _hold(lambda i: cl[i] < m[i] - 2 * sd[i], lambda i: cl[i] >= m[i], len(c), 20)
+    m, sd = sma(cl, n), stdev(cl, n)
+    return _hold(lambda i: cl[i] < m[i] - k * sd[i], lambda i: cl[i] >= m[i], len(c), n)
 
 
-def s_rsi2(c):
+def s_rsi2(c, entry=10, trend=100):
     cl = [b["close"] for b in c]
-    r, s100, s5 = rsi(cl, 2), sma(cl, 100), sma(cl, 5)
-    return _hold(lambda i: r[i] is not None and r[i] < 10 and cl[i] > s100[i],
-                 lambda i: (r[i] or 0) > 70 or cl[i] > s5[i], len(c), 100)
+    r, s100, s5 = rsi(cl, 2), sma(cl, trend), sma(cl, 5)
+    return _hold(lambda i: r[i] is not None and r[i] < entry and cl[i] > s100[i],
+                 lambda i: (r[i] or 0) > 70 or cl[i] > s5[i], len(c), trend)
 
 
 def s_supertrend(c, n=10, mult=3.0):
@@ -185,10 +219,10 @@ def s_supertrend(c, n=10, mult=3.0):
     return pos
 
 
-def s_keltner(c):
+def s_keltner(c, n=20, mult=2.0):
     cl = [b["close"] for b in c]
-    e, a = ema(cl, 20), atr(c, 20)
-    return _hold(lambda i: cl[i] > e[i] + 2 * a[i], lambda i: cl[i] < e[i], len(c), 20)
+    e, a = ema(cl, n), atr(c, n)
+    return _hold(lambda i: cl[i] > e[i] + mult * a[i], lambda i: cl[i] < e[i], len(c), n)
 
 
 def s_ichimoku(c):
@@ -204,10 +238,11 @@ def s_ichimoku(c):
     return pos
 
 
-def s_ts_momentum(c):
+def s_ts_momentum(c, look=30, trend=50):
     cl = [b["close"] for b in c]
-    s50 = sma(cl, 50)
-    return [1 if i >= 50 and cl[i] / cl[i - 30] - 1 > 0 and cl[i] > s50[i] else 0 for i in range(len(c))]
+    s50 = sma(cl, trend)
+    start = max(look, trend)
+    return [1 if i >= start and cl[i] / cl[i - look] - 1 > 0 and cl[i] > s50[i] else 0 for i in range(len(c))]
 
 
 def s_vol_breakout(c, k=0.5, hold=3):
@@ -266,10 +301,10 @@ def s_psar(c, step=0.02, max_af=0.2):
     return pos
 
 
-def s_golden_cross(c):
+def s_golden_cross(c, fast=50, slow=200):
     cl = [b["close"] for b in c]
-    f, s = sma(cl, 50), sma(cl, 200)
-    return [1 if i >= 200 and f[i] > s[i] else 0 for i in range(len(c))]
+    f, s = sma(cl, fast), sma(cl, slow)
+    return [1 if i >= slow and f[i] > s[i] else 0 for i in range(len(c))]
 
 
 # --------------------------------------------------------------------------- research candidates
@@ -529,11 +564,260 @@ def s_utc_orb(c, first_hours: float = 1.0):
     return pos
 
 
-def s_jump_regime(c):
-    """Long while a statistical jump model (fitted on past bars only, refit every 50) says 'bull'."""
+def s_jump_regime(c, fit_window=250, refit=25):
+    """Long while a statistical jump model says 'bull'. Fitted on the last `fit_window` bars only and refit on
+    calendar-anchored bars (every `refit` bars since the epoch), so the state of a bar does not depend on where
+    the history starts: a rolling live window and the full backtest agree once both hold a full fit window."""
     from core.quant.jump_model import online_bull_states
-    states = online_bull_states([b["close"] for b in c], lam=20.0, refit=50, warmup=150)
+    times = [b["open_time"] for b in c] if c and "open_time" in c[0] else None
+    states = online_bull_states([b["close"] for b in c], lam=20.0, refit=refit, warmup=150,
+                                fit_window=fit_window if times else None, times=times)
     return [1 if s == 1 else 0 for s in states]
+
+
+# --------------------------------------------------------------------------- catalog additions (2026-11-23)
+# Rules from docs/QUANT_CATALOG.md not tested here before. Each is only a CANDIDATE: the bias check and the gate
+# (OOS trades, DSR with every candidate counted as a trial, PBO, expectancy after fees) decide.
+def _col(c, name, j=0, **kw):
+    return [r[j] if r else None for r in _ta(c, name, **kw)]
+
+
+def _line_above_signal(c, name, **kw):
+    x = _ta(c, name, **kw)
+    return [1 if _ok(*x[i][:2]) and x[i][0] > x[i][1] else 0 for i in range(len(c))]
+
+
+def s_trix_cross(c):
+    return _line_above_signal(c, "trix")
+
+
+def s_kst_cross(c):
+    return _line_above_signal(c, "kst")
+
+
+def s_tsi_cross(c):
+    return _line_above_signal(c, "tsi")
+
+
+def s_kvo_cross(c):
+    return _line_above_signal(c, "kvo")
+
+
+def s_ppo_trend(c):
+    x = _ta(c, "ppo")  # PPO, histogram, signal
+    return [1 if _ok(x[i][0], x[i][2]) and x[i][0] > x[i][2] and x[i][0] > 0 else 0 for i in range(len(c))]
+
+
+def s_willr_revert(c):
+    w, cl = _col(c, "willr", length=14), [b["close"] for b in c]
+    s100 = sma(cl, 100)
+    return _hold(lambda i: _ok(w[i], s100[i]) and w[i] < -90 and cl[i] > s100[i], lambda i: _ok(w[i]) and w[i] > -20, len(c), 100)
+
+
+def s_uo_revert(c):
+    u = _col(c, "uo")
+    return _hold(lambda i: _ok(u[i]) and u[i] < 30, lambda i: _ok(u[i]) and u[i] > 60, len(c), 1)
+
+
+def s_fisher_cross(c):
+    x = _ta(c, "fisher", length=9)  # Fisher, signal
+    up = lambda i: _ok(*x[i], *x[i - 1]) and x[i - 1][0] <= x[i - 1][1] and x[i][0] > x[i][1] and x[i][0] < -1.5  # noqa: E731
+    down = lambda i: _ok(*x[i]) and x[i][0] < x[i][1]  # noqa: E731
+    return _hold(up, down, len(c), 1)
+
+
+def s_coppock_turn(c):
+    k = _col(c, "coppock")
+    return _hold(lambda i: _ok(k[i], k[i - 1]) and k[i] < 0 and k[i] > k[i - 1],
+                 lambda i: _ok(k[i], k[i - 1]) and k[i] < k[i - 1], len(c), 1)
+
+
+def s_stc_cycle(c):
+    k = _col(c, "stc")
+    return _hold(lambda i: _ok(k[i], k[i - 1]) and k[i - 1] <= 25 < k[i],
+                 lambda i: _ok(k[i], k[i - 1]) and k[i - 1] >= 75 > k[i], len(c), 1)
+
+
+def s_ttm_squeeze(c):
+    x = _ta(c, "squeeze")  # momentum, on, off, no
+    fire = lambda i: _ok(*x[i][:2], *x[i - 1][:2]) and x[i - 1][1] == 1 and x[i][1] == 0  # noqa: E731
+    return _hold(lambda i: fire(i) and x[i][0] > 0 and x[i][0] > x[i - 1][0],
+                 lambda i: _ok(x[i][0], x[i - 1][0]) and x[i][0] < x[i - 1][0], len(c), 1)
+
+
+def s_chop_ema_cross(c):
+    cl, ch = [b["close"] for b in c], _col(c, "chop", length=14)
+    f, s_ = ema(cl, 12), ema(cl, 26)
+    return [1 if i >= 26 and _ok(ch[i]) and ch[i] < 38.2 and f[i] > s_[i] else 0 for i in range(len(c))]
+
+
+def s_efficiency_trend(c):
+    er, cl = _col(c, "er", length=10), [b["close"] for b in c]
+    s20 = sma(cl, 20)
+    return [1 if _ok(er[i], s20[i]) and er[i] > 0.5 and cl[i] > s20[i] else 0 for i in range(len(c))]
+
+
+def s_linreg_trend(c, n=20):
+    cl = [b["close"] for b in c]
+    xs = list(range(n))
+    xm, sxx = (n - 1) / 2, sum((x - (n - 1) / 2) ** 2 for x in xs)
+    pos = [0] * len(c)
+    for i in range(n - 1, len(c)):
+        w = cl[i - n + 1:i + 1]
+        ym = sum(w) / n
+        b = sum((x - xm) * (y - ym) for x, y in zip(xs, w)) / sxx
+        line = ym + b * (n - 1 - xm)                        # the regression line's value at bar i
+        pos[i] = 1 if b > 0 and cl[i] > line else 0
+    return pos
+
+
+def s_turtle55(c):
+    return s_donchian(c, entry=55, exit=20)
+
+
+def s_dual_thrust(c, n=4, k=0.5, hold=5):
+    pos, cur, held = [0] * len(c), 0, 0
+    for i in range(n, len(c)):
+        w = c[i - n:i]
+        hh, ll = max(b["high"] for b in w), min(b["low"] for b in w)
+        hc, lc = max(b["close"] for b in w), min(b["close"] for b in w)
+        rng = max(hh - lc, hc - ll)
+        o, cl = c[i]["open"], c[i]["close"]
+        if cur == 0 and cl > o + k * rng:
+            cur, held = 1, 0
+        elif cur == 1:
+            held += 1
+            if cl < o - k * rng or held >= hold:
+                cur = 0
+        pos[i] = cur
+    return pos
+
+
+def s_obv_trend(c):
+    ob, cl = _col(c, "obv"), [b["close"] for b in c]
+    e20 = ema([v or 0.0 for v in ob], 20)
+    e50 = ema(cl, 50)
+    return [1 if i >= 50 and _ok(ob[i]) and ob[i] > e20[i] and cl[i] > e50[i] else 0 for i in range(len(c))]
+
+
+def s_cmf_trend(c):
+    m, cl = _col(c, "cmf", length=20), [b["close"] for b in c]
+    s50 = sma(cl, 50)
+    return _hold(lambda i: _ok(m[i], s50[i]) and m[i] > 0.05 and cl[i] > s50[i], lambda i: _ok(m[i]) and m[i] < 0, len(c), 50)
+
+
+def s_elder_ray(c):
+    x, cl = _ta(c, "eri", length=13), [b["close"] for b in c]
+    e13 = ema(cl, 13)
+    return [1 if i > 13 and _ok(*x[i]) and e13[i] > e13[i - 1] and x[i][0] > 0 else 0 for i in range(len(c))]
+
+
+def s_rsi_divergence(c, n=14, hold=10):
+    cl = [b["close"] for b in c]
+    r = rsi(cl, 14)
+    pos, cur, held, last_low = [0] * len(c), 0, 0, None
+    for i in range(n, len(c)):
+        new_low = cl[i] <= min(cl[i - n:i])
+        if cur == 0 and new_low and last_low is not None and _ok(r[i], r[last_low]) and r[i] > r[last_low] and i - last_low <= 3 * n:
+            cur, held = 1, 0
+        elif cur == 1:
+            held += 1
+            if (r[i] or 0) > 60 or held >= hold:
+                cur = 0
+        if new_low:
+            last_low = i
+        pos[i] = cur
+    return pos
+
+
+def s_turtle_soup(c, n=20, hold=5):
+    cl = [b["close"] for b in c]
+    s10 = sma(cl, 10)
+    pos, cur, held = [0] * len(c), 0, 0
+    for i in range(n, len(c)):
+        prior_low = min(b["low"] for b in c[i - n:i])
+        if cur == 0 and c[i]["low"] < prior_low and cl[i] > prior_low:
+            cur, held = 1, 0
+        elif cur == 1:
+            held += 1
+            if held >= hold or (s10[i] is not None and cl[i] > s10[i]):
+                cur = 0
+        pos[i] = cur
+    return pos
+
+
+def _pattern_hold(c, signal, hold=5):
+    pos, cur, held = [0] * len(c), 0, 0
+    for i in range(len(c)):
+        if cur == 0 and signal(i):
+            cur, held = 1, 0
+        elif cur == 1:
+            held += 1
+            if held >= hold:
+                cur = 0
+        pos[i] = cur
+    return pos
+
+
+def s_bull_engulfing(c):
+    def sig(i):
+        if i < 4:
+            return False
+        p, b = c[i - 1], c[i]
+        falling = all(c[j]["close"] < c[j - 1]["close"] for j in range(i - 3, i))
+        return falling and p["close"] < p["open"] and b["close"] > b["open"] and b["open"] <= p["close"] and b["close"] >= p["open"]
+    return _pattern_hold(c, sig)
+
+
+def s_hammer_low(c, n=20):
+    def sig(i):
+        if i < n:
+            return False
+        b = c[i]
+        body = abs(b["close"] - b["open"])
+        lower, upper = min(b["open"], b["close"]) - b["low"], b["high"] - max(b["open"], b["close"])
+        rng = b["high"] - b["low"]
+        return rng > 0 and lower >= 2 * max(body, 1e-12) and upper <= 0.3 * rng and b["low"] <= min(x["low"] for x in c[i - n:i])
+    return _pattern_hold(c, sig)
+
+
+def s_laguerre_rsi(c):
+    k = _col(c, "lrsi")
+    return _hold(lambda i: _ok(k[i], k[i - 1]) and k[i - 1] <= 0.15 < k[i], lambda i: _ok(k[i]) and k[i] > 0.85, len(c), 1)
+
+
+def s_vwma_trend(c):
+    v, cl = _col(c, "vwma", length=20), [b["close"] for b in c]
+    s20 = sma(cl, 20)
+    return [1 if _ok(v[i], s20[i]) and v[i] > s20[i] and cl[i] > v[i] else 0 for i in range(len(c))]
+
+
+def s_qqe_cross(c):
+    x = _ta(c, "qqe")  # QQE line, RSI MA, ...
+    return [1 if _ok(x[i][0], x[i][1]) and x[i][1] > x[i][0] and x[i][1] > 50 else 0 for i in range(len(c))]
+
+
+def s_supertrend_adx(c):
+    st, ad = _ta(c, "supertrend", length=7, multiplier=3.0), _ta(c, "adx", length=14)
+    return [1 if _ok(st[i][1], ad[i][0]) and st[i][1] > 0 and ad[i][0] > 20 else 0 for i in range(len(c))]
+
+
+def s_macd_hist_turn(c):
+    h = _col(c, "macd", j=1)
+    return _hold(lambda i: _ok(h[i], h[i - 1]) and h[i] < 0 and h[i] > h[i - 1],
+                 lambda i: _ok(h[i], h[i - 1]) and h[i] < h[i - 1], len(c), 1)
+
+
+def s_mom_low_vol(c, n=20, m=100):
+    cl = [b["close"] for b in c]
+    lr = [0.0] + [math.log(cl[i] / cl[i - 1]) for i in range(1, len(cl))]
+    sd = stdev(lr, n)
+    pos = [0] * len(c)
+    for i in range(m + n, len(c)):
+        hist = sorted(x for x in sd[i - m:i] if x is not None)
+        med = hist[len(hist) // 2] if hist else None
+        pos[i] = 1 if med is not None and sd[i] is not None and cl[i] > cl[i - n] and sd[i] < med else 0
+    return pos
 
 
 def _library(cls_name: str, window: int = 120, max_hold: int = 10):
@@ -562,6 +846,66 @@ def _library(cls_name: str, window: int = 120, max_hold: int = 10):
             pos[i] = cur
         return pos
     return run
+
+
+
+# --------------------------------------------------------------------------- short-term scalpers (1m / 5m bars)
+def _timed_hold(c, enter, exit_, start: int, max_bars: int) -> List[int]:
+    """Like _hold, with a time stop: flat after `max_bars` bars in the trade."""
+    n, pos, cur, held = len(c), [0] * len(c), 0, 0
+    for i in range(start, n):
+        if cur == 0 and enter(i):
+            cur, held = 1, 0
+        elif cur == 1:
+            held += 1
+            if exit_(i) or held >= max_bars:
+                cur = 0
+        pos[i] = cur
+    return pos
+
+
+def s_scalp_vwap_bounce(c, n=30, k=1.5, hold=6):
+    cl = [b["close"] for b in c]
+    tp = [(b["high"] + b["low"] + b["close"]) / 3 for b in c]
+    vol = [b.get("volume", 0.0) or 0.0 for b in c]
+    vwap = [None] * len(c)
+    for i in range(n - 1, len(c)):
+        v = sum(vol[i - n + 1:i + 1])
+        vwap[i] = sum(tp[j] * vol[j] for j in range(i - n + 1, i + 1)) / v if v > 0 else None
+    dev = [cl[i] - vwap[i] if vwap[i] is not None else 0.0 for i in range(len(c))]
+    sd, r3, e200 = stdev(dev, n), rsi(cl, 3), ema(cl, 200)
+    return _timed_hold(c, lambda i: vwap[i] is not None and sd[i] and r3[i] is not None and e200[i] > e200[i - 5]
+                       and dev[i] < -k * sd[i] and r3[i] < 15,
+                       lambda i: vwap[i] is not None and cl[i] >= vwap[i], 2 * n + 5, hold)
+
+
+def s_scalp_ema_pullback(c, hold=8):
+    cl = [b["close"] for b in c]
+    e9, e21, e50 = ema(cl, 9), ema(cl, 21), ema(cl, 50)
+    return _timed_hold(c, lambda i: e9[i] > e21[i] > e50[i] and c[i - 1]["low"] <= e21[i - 1] and cl[i] > e9[i],
+                       lambda i: cl[i] < e21[i], 60, hold)
+
+
+def s_scalp_micro_breakout(c, n=12, vol_n=30, hold=4):
+    cl = [b["close"] for b in c]
+    vol = [b.get("volume", 0.0) or 0.0 for b in c]
+    e9, e50 = ema(cl, 9), ema(cl, 50)
+
+    def enter(i):
+        hh = max(b["high"] for b in c[i - n:i])
+        med = sorted(vol[i - vol_n:i])[vol_n // 2]
+        return cl[i] > hh and med > 0 and vol[i] > 2 * med and cl[i] > e50[i]
+    return _timed_hold(c, enter, lambda i: cl[i] < e9[i], max(n, vol_n, 60), hold)
+
+
+def s_scalp_rsi_snapback(c, hold=5):
+    cl = [b["close"] for b in c]
+    r2, e200 = rsi(cl, 2), ema(cl, 200)
+    return _timed_hold(c, lambda i: r2[i] is not None and r2[i] < 5 and cl[i] > e200[i],
+                       lambda i: r2[i] is not None and r2[i] > 60, 200, hold)
+
+
+SCALPERS = ("scalp_vwap_bounce", "scalp_ema_pullback", "scalp_micro_breakout", "scalp_rsi_snapback")
 
 
 STRATEGIES: Dict[str, tuple] = {
@@ -607,10 +951,85 @@ STRATEGIES: Dict[str, tuple] = {
     "turn_of_month": ("Turn of month (daily)", "seasonality", s_turn_of_month),
     "utc_orb": ("UTC-day opening-range breakout", "breakout", s_utc_orb),
     "jump_regime": ("Jump-model bull regime", "regime", s_jump_regime),
+    # catalog additions (2026-11-23, docs/QUANT_CATALOG.md)
+    "trix_cross": ("TRIX signal cross", "momentum", s_trix_cross),
+    "kst_cross": ("KST signal cross", "momentum", s_kst_cross),
+    "ppo_trend": ("PPO above signal and zero", "momentum", s_ppo_trend),
+    "tsi_cross": ("TSI signal cross", "momentum", s_tsi_cross),
+    "kvo_cross": ("Klinger volume oscillator cross", "volume", s_kvo_cross),
+    "willr_revert": ("Williams %R reversion (uptrend)", "mean reversion", s_willr_revert),
+    "uo_revert": ("Ultimate oscillator reversion", "mean reversion", s_uo_revert),
+    "fisher_cross": ("Fisher transform cross", "mean reversion", s_fisher_cross),
+    "coppock_turn": ("Coppock curve turn", "momentum", s_coppock_turn),
+    "stc_cycle": ("Schaff trend cycle", "trend", s_stc_cycle),
+    "ttm_squeeze": ("TTM squeeze momentum", "breakout", s_ttm_squeeze),
+    "chop_ema_cross": ("EMA cross, choppiness-filtered", "trend", s_chop_ema_cross),
+    "efficiency_trend": ("Kaufman efficiency-ratio trend", "trend", s_efficiency_trend),
+    "linreg_trend": ("Linear-regression slope trend", "trend", s_linreg_trend),
+    "turtle55": ("Turtle system 2 (55/20)", "breakout", s_turtle55),
+    "dual_thrust": ("Dual Thrust range breakout", "breakout", s_dual_thrust),
+    "obv_trend": ("OBV trend confirmation", "volume", s_obv_trend),
+    "cmf_trend": ("Chaikin money flow trend", "volume", s_cmf_trend),
+    "elder_ray": ("Elder ray bull power", "trend", s_elder_ray),
+    "rsi_divergence": ("RSI bullish divergence", "mean reversion", s_rsi_divergence),
+    "turtle_soup": ("Turtle soup (false breakdown)", "mean reversion", s_turtle_soup),
+    "bull_engulfing": ("Bullish engulfing after a decline", "pattern", s_bull_engulfing),
+    "hammer_low": ("Hammer at a 20-bar low", "pattern", s_hammer_low),
+    "laguerre_rsi": ("Laguerre RSI", "mean reversion", s_laguerre_rsi),
+    "vwma_trend": ("VWMA trend (volume-confirmed)", "volume", s_vwma_trend),
+    "qqe_cross": ("QQE cross", "momentum", s_qqe_cross),
+    "supertrend_adx": ("Supertrend + ADX filter", "trend", s_supertrend_adx),
+    "macd_hist_turn": ("MACD histogram turn", "momentum", s_macd_hist_turn),
+    "mom_low_vol": ("Momentum in low volatility", "momentum", s_mom_low_vol),
+    # short-term scalpers for 1m / 5m bars (searched daily by the learning agent; traded only after the gate)
+    "scalp_vwap_bounce": ("Scalp: VWAP bounce", "scalp", s_scalp_vwap_bounce),
+    "scalp_ema_pullback": ("Scalp: EMA 9/21 pullback", "scalp", s_scalp_ema_pullback),
+    "scalp_micro_breakout": ("Scalp: volume micro-breakout", "scalp", s_scalp_micro_breakout),
+    "scalp_rsi_snapback": ("Scalp: RSI-2 snapback", "scalp", s_scalp_rsi_snapback),
 }
 
 
-def meta_label_report(c: Candles, key: str, interval: str, fee_bps: float = 10.0) -> Dict[str, Any]:
+# --------------------------------------------------------------------------- regime-gated variants
+# Market regime per bar (closed bars only): trend_up = Kaufman efficiency ratio(20) > 0.35, close > EMA50 and EMA50
+# above its value 10 bars ago; range = ER(20) < 0.20; otherwise mixed. A variant "<key>@trend" trades its base
+# strategy only while the regime is trend_up (trend / breakout / momentum / volume families); "<key>@range" only
+# while it is range (mean-reversion / pattern / scalp families). Leaving the regime closes the position. The daily
+# strategy search (learning/adapt.py) gates base strategies and variants together on recent bars, so what the
+# fleet trades changes with the market - and only what passes the gate is traded.
+def regime_labels(c: Candles, n: int = 20) -> List[Optional[str]]:
+    cl = [b["close"] for b in c]
+    e50 = ema(cl, 50)
+    out: List[Optional[str]] = [None] * len(c)
+    for i in range(max(n, 60), len(c)):
+        move = abs(cl[i] - cl[i - n])
+        path = sum(abs(cl[j] - cl[j - 1]) for j in range(i - n + 1, i + 1))
+        er = move / path if path > 0 else 0.0
+        if er > 0.35 and cl[i] > e50[i] and e50[i] > e50[i - 10]:
+            out[i] = "trend"
+        elif er < 0.20:
+            out[i] = "range"
+        else:
+            out[i] = "mixed"
+    return out
+
+
+def _in_regime(fn: Callable, want: str) -> Callable:
+    def gated(c):
+        pos, lab = fn(c), regime_labels(c)
+        return [p if lab[i] == want else 0 for i, p in enumerate(pos)]
+    gated.__name__ = f"{getattr(fn, '__name__', 'strategy')}_in_{want}"
+    return gated
+
+
+_REGIME_OF = {"trend": "trend", "breakout": "trend", "momentum": "trend", "volume": "trend",
+              "mean reversion": "range", "pattern": "range", "scalp": "range"}
+REGIME_STRATEGIES: Dict[str, tuple] = {
+    f"{k}@{_REGIME_OF[fam]}": (f"{label} · {_REGIME_OF[fam]} regime only", f"{fam} / regime", _in_regime(fn, _REGIME_OF[fam]))
+    for k, (label, fam, fn) in STRATEGIES.items() if fam in _REGIME_OF}
+
+
+def meta_label_report(c: Candles, key: str, interval: str, fee_bps: float = 10.0,
+                      train_window: Optional[int] = None) -> Dict[str, Any]:
     """Meta-labeling (core/quant/meta_ml.py) on one Lab strategy's entries, with the bot's own bracket."""
     from core.quant.meta_ml import evaluate_meta_label
     if key not in STRATEGIES:
@@ -619,7 +1038,7 @@ def meta_label_report(c: Candles, key: str, interval: str, fee_bps: float = 10.0
     pcts = sorted(a[i] / c[i]["close"] for i in range(len(c)) if a[i] and c[i]["close"])
     atr_pct = pcts[len(pcts) // 2] if pcts else 0.015
     stop, target, horizon = bracket("SCALP", atr_pct)
-    res = evaluate_meta_label(c, STRATEGIES[key][2](c), stop, target, horizon, fee=fee_bps / 10000)
+    res = evaluate_meta_label(c, STRATEGIES[key][2](c), stop, target, horizon, fee=fee_bps / 10000, train_window=train_window)
     return {**res, "strategy": key, "label": STRATEGIES[key][0], "interval": interval,
             "bracket": {"stop": stop, "target": target, "horizon_bars": horizon, "atr_pct": atr_pct}}
 
@@ -709,20 +1128,26 @@ def _lean_report(c, rets, curve, trades, maes, mfes, bars_per_year):
 
 
 def _extra_metrics(rets, curve, trades, bars_per_year):
+    from core.quant.formulas_extra import full_extra_report
     from core.quant.metrics_extra import full_report
     try:
-        return full_report(rets, curve, trades, bars_per_year)
+        out = full_report(rets, curve, trades, bars_per_year)
     except Exception:   # a metric must never break a backtest
-        return {}
+        out = {}
+    try:                # catalog additions: Sterling, Burke, Pain, Martin, Kappa-3, Rachev, Cornish-Fisher VaR, ...
+        out.update({k: v for k, v in full_extra_report(rets, bars_per_year, trades).items() if k not in out})
+    except Exception:
+        pass
+    return out
 
 
 def all_strategies() -> Dict[str, tuple]:
     """Built-in candidates plus the survivors of strategy discovery (desk/strategy_discovery.py)."""
     try:
         from cryptoscope.desk.strategy_discovery import discovered_strategies
-        return {**STRATEGIES, **discovered_strategies()}
+        return {**STRATEGIES, **REGIME_STRATEGIES, **discovered_strategies()}
     except Exception:  # a broken discovery file never takes the Lab down
-        return dict(STRATEGIES)
+        return {**STRATEGIES, **REGIME_STRATEGIES}
 
 
 def run_lab(c: Candles, interval: str = "1d", fee_bps: float = 10.0, only: Optional[List[str]] = None, slippage_bps: float = 0.0,
@@ -738,6 +1163,8 @@ def run_lab(c: Candles, interval: str = "1d", fee_bps: float = 10.0, only: Optio
     rows, positions = [], {}
     for key, (label, family, fn) in all_strategies().items():
         if only and key not in only:
+            continue
+        if not only and key in REGIME_STRATEGIES:      # regime variants run in the daily strategy search only
             continue
         try:
             pos = fn(c)
@@ -758,6 +1185,8 @@ def run_lab(c: Candles, interval: str = "1d", fee_bps: float = 10.0, only: Optio
         gate = {"status": "ERROR", "error": type(exc).__name__, "candidates": {}}
     for r in ok:
         r["gate"] = gate["candidates"].get(r["key"]) or {"passed": False, "reasons": ["not evaluated"]}
+        if r["gate"].get("passed"):
+            _refuse_lookahead(r["gate"], all_strategies()[r["key"]][2], c)
     ok.sort(key=lambda r: -r["sharpe"])
     step = max(1, len(c) // 300)
     out = {"status": "OK", "interval": interval, "bars": len(c), "fee_bps": fee_bps,
@@ -770,6 +1199,22 @@ def run_lab(c: Candles, interval: str = "1d", fee_bps: float = 10.0, only: Optio
     if catalog:
         out["catalog"] = _catalog(c)
     return out
+
+
+def _refuse_lookahead(gate: Dict[str, Any], fn: Callable, c: Candles) -> None:
+    """A candidate that passed the statistics is only promoted if cutting the future away changes none of
+    its decisions (freqtrade lookahead-analysis idea, cryptoscope/desk/bias_check.py)."""
+    from cryptoscope.desk.bias_check import lookahead
+    try:
+        res = lookahead(fn, c, cuts=4)
+    except Exception as exc:
+        res = {"status": "ERROR", "detail": type(exc).__name__}
+    gate["lookahead"] = res["status"]
+    if res["status"] != "PASS":
+        gate["passed"] = False
+        gate["reasons"] = list(gate.get("reasons") or []) + [
+            "lookahead bias: decisions change when future bars are removed" if res["status"] == "FAIL"
+            else "lookahead check failed to run"]
 
 
 def _catalog(c: Candles) -> Dict[str, object]:
@@ -860,9 +1305,11 @@ PROMOTED_PATH = Path(__file__).resolve().parents[2] / "work" / "runtime" / "prom
 _promo_lock = threading.Lock()
 
 
-def record_promotions(result: Dict[str, Any], symbol: str, path: Optional[Path] = None) -> Dict[str, Any]:
+def record_promotions(result: Dict[str, Any], symbol: str, path: Optional[Path] = None,
+                      keys: Optional[set] = None) -> Dict[str, Any]:
     """Write this run's gate passes to promoted_strategies.json, replacing earlier entries for the same
-    symbol and interval (a strategy that stops passing is demoted). Returns the file's new content."""
+    symbol and interval (a strategy that stops passing is demoted). With `keys`, only entries for those strategies
+    are replaced (a scalper-only run never demotes other strategies). Returns the file's new content."""
     path = Path(path or PROMOTED_PATH)
     if result.get("status") != "OK" or result.get("gate", {}).get("status") != "OK":
         return {"promoted": load_promoted_strategies(path)}
@@ -874,7 +1321,8 @@ def record_promotions(result: Dict[str, Any], symbol: str, path: Optional[Path] 
               for r in result.get("results", []) if r.get("gate", {}).get("passed")]
     with _promo_lock:
         keep = [e for e in load_promoted_strategies(path)
-                if not (e.get("symbol") == symbol and e.get("interval") == interval)]
+                if not (e.get("symbol") == symbol and e.get("interval") == interval
+                        and (keys is None or e.get("strategy") in keys))]
         doc = {"updated_at": time.time(), "gate": result["gate"]["thresholds"], "promoted": keep + passed}
         try:
             path.parent.mkdir(parents=True, exist_ok=True)

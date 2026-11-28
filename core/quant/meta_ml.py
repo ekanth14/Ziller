@@ -12,6 +12,14 @@ Pipeline (no lookahead):
 5. Compare out-of-sample: all primary trades vs trades the model would take (P(win) >= threshold).
 
 The verdict is honest: if filtered trades do not have better net expectancy, the filter adds nothing.
+
+FreqAI ideas (freqtrade, JOSS 2022; independent implementation):
+6. Adaptive retraining: `train_window` keeps only the most recent N past trades for each retrain (a rolling window
+   that follows the market) instead of every trade since the start.
+7. Dissimilarity Index (DI) outlier check: DI = (mean distance from the new trade's standardised features to the
+   training trades) / (mean pairwise distance within the training trades). DI above `di_threshold` means today looks
+   unlike anything the model learned from, so its advice is not trusted (the trade is not taken). Reported
+   separately so it is visible whether skipping outliers helped.
 """
 from __future__ import annotations
 
@@ -69,9 +77,23 @@ def _fit_predict(X_tr, y_tr, X_te):
     return 1 / (1 + np.exp(-Zt @ w)), "logistic"
 
 
+def dissimilarity_index(X_train: Sequence[Sequence[float]], X_new: Sequence[Sequence[float]]) -> np.ndarray:
+    """FreqAI's DI for each new row: mean distance to the (standardised) training rows / mean pairwise training distance."""
+    A = np.asarray(X_train, float)
+    B = np.asarray(X_new, float)
+    mu, sd = A.mean(0), A.std(0) + 1e-9
+    A, B = (A - mu) / sd, (B - mu) / sd
+    d_train = np.sqrt(((A[:, None, :] - A[None, :, :]) ** 2).sum(-1))
+    n = len(A)
+    avg_pair = d_train.sum() / (n * (n - 1)) if n > 1 else 1.0
+    d_new = np.sqrt(((B[:, None, :] - A[None, :, :]) ** 2).sum(-1)).mean(1)
+    return d_new / avg_pair if avg_pair > 0 else np.zeros(len(B))
+
+
 def evaluate_meta_label(c: Sequence[Dict[str, float]], positions: Sequence[int], stop_pct: float, target_pct: float,
                         horizon_bars: int, fee: float = 0.001, n_blocks: int = 5, embargo: int = 2,
-                        threshold: float = 0.5, min_train: int = 30) -> Dict[str, Any]:
+                        threshold: float = 0.5, min_train: int = 30, train_window: Optional[int] = None,
+                        di_threshold: Optional[float] = 1.0) -> Dict[str, Any]:
     from core.quant.validation import triple_barrier_labels
     n = len(c)
     signals = [1 if i > 0 and positions[i] and not positions[i - 1] else 0 for i in range(n)]
@@ -94,11 +116,14 @@ def evaluate_meta_label(c: Sequence[Dict[str, float]], positions: Sequence[int],
             break
         start_bar = rows[lo][0]["signal"]
         train = [(t, f) for t, f in rows[: max(0, lo - embargo)] if t["exit"] < start_bar]   # purge overlaps
+        if train_window:
+            train = train[-int(train_window):]                     # FreqAI-style rolling retraining window
         if len(train) < min_train:
             continue
         p, model_used = _fit_predict([f for _, f in train], [1 if t["ret"] > 0 else 0 for t, _ in train],
                                      [f for _, f in rows[lo:hi]])
-        oos += [(t, float(pi)) for (t, _), pi in zip(rows[lo:hi], p)]
+        di = dissimilarity_index([f for _, f in train], [f for _, f in rows[lo:hi]])
+        oos += [(t, float(pi), float(dk)) for (t, _), pi, dk in zip(rows[lo:hi], p, di)]
     if not oos:
         return {"status": "INSUFFICIENT_DATA", "trades": len(rows), "needed": min_train + 10}
 
@@ -106,11 +131,14 @@ def evaluate_meta_label(c: Sequence[Dict[str, float]], positions: Sequence[int],
         rets = [t["ret"] for t in ts]
         return {"trades": len(rets), "win_rate": (sum(1 for r in rets if r > 0) / len(rets)) if rets else None,
                 "expectancy": (sum(rets) / len(rets)) if rets else None, "total": sum(rets)}
-    all_t = summary([t for t, _ in oos])
-    taken = summary([t for t, p in oos if p >= threshold])
-    skipped = summary([t for t, p in oos if p < threshold])
-    y = np.array([1 if t["ret"] > 0 else 0 for t, _ in oos])
-    pr = np.array([p for _, p in oos])
+    all_t = summary([t for t, _, _ in oos])
+    taken = summary([t for t, p, _ in oos if p >= threshold])
+    skipped = summary([t for t, p, _ in oos if p < threshold])
+    outlier = (lambda dk: di_threshold is not None and dk > di_threshold)
+    taken_inliers = summary([t for t, p, dk in oos if p >= threshold and not outlier(dk)])
+    outliers = summary([t for t, _, dk in oos if outlier(dk)])
+    y = np.array([1 if t["ret"] > 0 else 0 for t, _, _ in oos])
+    pr = np.array([p for _, p, _ in oos])
     auc = None
     if 0 < y.sum() < len(y):                      # rank-based AUC (Mann-Whitney)
         order = pr.argsort()
@@ -119,7 +147,13 @@ def evaluate_meta_label(c: Sequence[Dict[str, float]], positions: Sequence[int],
         auc = float((ranks[y == 1].sum() - y.sum() * (y.sum() + 1) / 2) / (y.sum() * (len(y) - y.sum())))
     helps = (taken["expectancy"] is not None and all_t["expectancy"] is not None and taken["trades"] >= 20
              and taken["expectancy"] > all_t["expectancy"] and taken["expectancy"] > 0)
+    di_helps = (taken_inliers["expectancy"] is not None and taken["expectancy"] is not None and outliers["trades"] > 0
+                and taken_inliers["expectancy"] > taken["expectancy"])
     return {"status": "OK", "model": model_used, "features": list(FEATURES), "threshold": threshold,
             "oos_all": all_t, "oos_taken": taken, "oos_skipped": skipped, "auc": auc,
+            "train_window": train_window, "di_threshold": di_threshold, "oos_taken_inliers": taken_inliers,
+            "oos_outliers": outliers, "di_mean": float(np.mean([dk for _, _, dk in oos])),
+            "di_verdict": ("Skipping unfamiliar markets (DI > threshold) improved expectancy." if di_helps else
+                           "Skipping unfamiliar markets did not improve expectancy here."),
             "verdict": ("Filter improves out-of-sample expectancy and is net positive." if helps else
                         "Filter does not produce positive, better out-of-sample expectancy: do not use it.")}

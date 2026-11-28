@@ -508,7 +508,12 @@ class Autopilot:
         self.scanner.top_n = max(coins["scanner_picks"], 1)
         scan = self.scanner.scan(self.mode, force=True)
         pinned, _ = filter_symbols(coins["pinned"])            # operator exclusions still apply
-        top = fleet_coins.merge(pinned, scan["top"], coins["scanner_picks"])
+        try:                                                    # meme sleeve: most-traded meme coins (half size)
+            from cryptoscope.desk import meme_coins
+            memes, _ = filter_symbols(meme_coins.discover()["selected"])
+        except Exception:
+            memes = []
+        top = fleet_coins.merge(pinned, scan["top"], coins["scanner_picks"], memes)
         status = self.fleet.status()
         current = status.get("symbols") if status.get("running") else None
         action = "kept"

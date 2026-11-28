@@ -37,6 +37,8 @@ def _exec_bot(tmp_path, realism):
     from cryptoscope.orchestrator.bots.execution_bot import ExecutionBot
     from cryptoscope.orchestrator.event_bus import EventBus
     bot = ExecutionBot(EventBus(), mode="PAPER", db_path=str(tmp_path / "ex.db"), fill_realism=realism)
+    if realism:
+        bot.depth = fm.DepthSource(fetch=lambda s: None, ttl=0)              # no L2 book offline: best bid/ask path
     bot.halt_state = _NotHalted()
     out = []
 

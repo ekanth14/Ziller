@@ -4,7 +4,7 @@ The dashboard (after admin session + CSRF + password re-entry) writes a command 
 CommandBot polls, executes it and writes the result back. The table doubles as an audit log of every
 manual intervention: who, what, when, outcome.
 
-Kinds: MANUAL_BUY, CLOSE, MODIFY, PAUSE, RESUME, ADD_SYMBOLS, REMOVE_SYMBOLS.
+Kinds: MANUAL_BUY, CLOSE, MODIFY, PAUSE, RESUME, ADD_SYMBOLS, REMOVE_SYMBOLS, TV_SIGNAL (TradingView alert).
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-KINDS = {"MANUAL_BUY", "CLOSE", "MODIFY", "PAUSE", "RESUME", "ADD_SYMBOLS", "REMOVE_SYMBOLS"}
+KINDS = {"MANUAL_BUY", "CLOSE", "MODIFY", "PAUSE", "RESUME", "ADD_SYMBOLS", "REMOVE_SYMBOLS", "TV_SIGNAL"}
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "work" / "runtime" / "fleet_commands.db"
 
 
