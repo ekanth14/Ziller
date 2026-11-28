@@ -4,12 +4,18 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 113 · Fix 42 · Modification 14 · Deletion 23 · Docs 44 · Security 2 · Test 3
+Totals: Upgrade 113 · Fix 43 · Modification 14 · Deletion 23 · Docs 45 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-11-28 (Saturday)
 
+- **23:50 IST** · **Fix** · fix: fleets keep to their own positions; THX-02 + Laya run again; Telegram over IPv4 (`7ea2fc6`, Ekanth B S)
+  - Files: +4 added · ~10 modified · −0 deleted
+  - Added: `cryptoscope/orchestrator/fleet_modes.py`, `cryptoscope/telegram/net.py`, `tests/test_fleet_mode_isolation.py`, `tests/test_telegram_delivery_retry.py`
+  - Details: Halt "Exchange protection mismatch" (28 Nov 14:38): PAPER and TESTNET share orchestrator_execution.db and a TESTNET fleet loaded two PAPER positions (paper_stop_ ids) it could not match on Binance. ExecutionBot takes over only its own mode's positions and pending orders (orchestrator/fleet_modes.py); the other fleet's are parked, never touched, and no entry is opened on a parked coin. Unknown exposure still halts. START ALL / autopilot count only the running fleet's positions, so PAPER rows no longer block a switch to PAPER (that left the old TESTNET fleet running and re-halting). A halt re-ra
+- **13:27 IST** · **Docs** · docs: update CHANGES.md (`03d35bf`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **13:26 IST** · **Fix + Deletion** · fix: sidecar no longer fails START ALL beside Ollama; replace CoinGecko with CoinPaprika (`7ef229b`, Ekanth B S)
   - Files: +3 added · ~21 modified · −3 deleted
   - Deleted: `cryptoscope/market_data/coingecko.py`, `cryptoscope/market_data/coingecko_gate.py`, `tests/test_coingecko_gate.py`
