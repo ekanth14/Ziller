@@ -18,7 +18,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from cryptoscope.telegram.net import urlopen   # IPv4 to api.telegram.org: see telegram/net.py
 
 ROOT = Path(__file__).resolve().parents[2]
 KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_CHAT_ID")

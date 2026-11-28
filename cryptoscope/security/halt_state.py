@@ -64,10 +64,14 @@ class GovernorState:
     def halt(self, reason='Emergency halt', actor='local-system', action='HALT'):
         if action not in {'HALT', 'HALT_FLATTEN'}:
             raise ValueError('Invalid emergency action')
+        prior = self.snapshot() if self._listeners else {}
         snapshot = self._write(True, action, str(reason)[:500], str(actor)[:200])
+        # listeners (alerts) learn whether the latch was already set for this reason: a check that re-halts every
+        # minute must not page the owner every minute. The latch itself is written either way.
+        repeat = bool(prior.get('halted')) and prior.get('reason') == snapshot.get('reason')
         for callback in list(self._listeners):
             try:
-                callback(snapshot)
+                callback({**snapshot, 'repeat': repeat})
             except Exception:  # an alerting failure must never affect the halt itself
                 pass
         return snapshot

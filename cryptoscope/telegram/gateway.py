@@ -11,6 +11,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.error import BadRequest, Forbidden, InvalidToken, RetryAfter
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -124,7 +125,11 @@ class TelegramGateway:
 
         logging.getLogger("httpx").setLevel(logging.WARNING)
         logging.getLogger("httpcore").setLevel(logging.WARNING)
-        app = Application.builder().token(self.token).build()
+        builder = Application.builder().token(self.token)
+        from cryptoscope.telegram import net
+        if net.prefer_ipv4():   # the IPv6 route to api.telegram.org drops ~1 connection in 3 here (telegram/net.py)
+            builder = builder.request(net.ptb_request()).get_updates_request(net.ptb_request(pool_size=1))
+        app = builder.build()
 
         app.add_handler(CommandHandler("start", self.cmd_start))
         app.add_handler(CommandHandler("status", self.cmd_status))
@@ -401,13 +406,43 @@ class TelegramGateway:
             # Cannot deliver via network
             raise ConnectionError("Telegram bot application is not active or unconfigured.")
 
-        try:
-            await self.app.bot.send_message(
-                chat_id=self.owner_chat_id,
-                text=text,
-                parse_mode="HTML"
-            )
-            return True
-        except Exception as exc:
-            logger.warning('[TelegramGateway] Network delivery failed')
-            raise ConnectionError('Telegram network delivery failed') from None
+        # A connection to api.telegram.org fails now and then on this network (seen at fleet start and on single
+        # alerts, with the same message going through a second later), so a network error is retried twice before
+        # the notifier spools the message. Telegram refusing the message (bad HTML, blocked bot) is not retried.
+        last: Optional[BaseException] = None
+        for attempt, pause in enumerate((0.0, 2.0, 5.0)):
+            if pause:
+                await asyncio.sleep(pause)
+            try:
+                await self.app.bot.send_message(
+                    chat_id=self.owner_chat_id,
+                    text=text,
+                    parse_mode="HTML"
+                )
+                if attempt:
+                    logger.info('[TelegramGateway] Delivered on retry %d after: %s', attempt, self.describe_error(last))
+                return True
+            except RetryAfter as exc:
+                last = exc
+                if float(getattr(exc, "retry_after", 60) or 60) > 10:
+                    break
+                await asyncio.sleep(float(exc.retry_after))
+            except (BadRequest, Forbidden, InvalidToken) as exc:
+                last = exc
+                break
+            except Exception as exc:  # network: retry
+                last = exc
+        logger.warning('[TelegramGateway] Network delivery failed: %s', self.describe_error(last))
+        raise ConnectionError(f'Telegram network delivery failed ({type(last).__name__})') from None
+
+    @staticmethod
+    def describe_error(exc: Optional[BaseException]) -> str:
+        """Error TYPES only (e.g. "NetworkError <- ConnectError"): enough to tell a dropped connection from a timeout
+        or a refused message, without echoing transport text, which can carry the token URL or message content."""
+        if exc is None:
+            return "unknown error"
+        chain, e = [], exc
+        while e is not None and len(chain) < 4:
+            chain.append(type(e).__name__)
+            e = e.__cause__ or e.__context__
+        return " <- ".join(chain)

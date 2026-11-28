@@ -169,7 +169,9 @@ class OrchestratorEngine:
                 await app.start()
                 logger.info("[OrchestratorEngine] Telegram Gateway active for owner %s", self.telegram.owner_chat_id)
             except Exception as exc:
-                logger.warning("[OrchestratorEngine] Telegram could not connect: %s. Offline spool enabled.", exc)
+                # alerts still go out once the network is back (send_alert retries; the notifier re-sends spooled ones)
+                logger.warning("[OrchestratorEngine] Telegram could not connect: %s. Offline spool enabled.",
+                               self.telegram.describe_error(exc))
 
         logger.info("[OrchestratorEngine] Autonomous fleet online (%d bots active).", len(self.supervisor.bots))
         await self.notifier_bot.announce(

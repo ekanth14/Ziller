@@ -346,21 +346,28 @@ def build_default_checks(mode: str, *, kill_switch, risk_governor, fleet, autopi
             return "warn", ("not installed — see scripts/download_decision_models.py "
                             "(WSL needs: sudo apt install python3.14-venv)")
         started = decision_sidecar.start()
+        skipped = started.get("skipped") or getattr(decision_sidecar, "skipped", None) or {}
         if not started.get("ok"):
-            return "fail", started.get("error", "could not start")
+            # nothing fits in the free RAM: a warning with the reason, not a broken install
+            return ("warn" if skipped else "fail"), started.get("error", "could not start")[:200]
         deadline = time.time() + sidecar_wait_s
-        wanted = [n for n, ok in inst["weights"].items() if ok]
+        wanted = started.get("models") or [n for n, ok in inst["weights"].items() if ok and n not in skipped]
         while time.time() < deadline:
             h = decision_sidecar.status().get("health") or {}
             models = h.get("models") or {}
+            if models:          # a sidecar reused from earlier may hold fewer models than are installed
+                wanted = [n for n in wanted if n in models] or wanted
             if wanted and all((models.get(n) or {}).get("loaded") or (models.get(n) or {}).get("error") for n in wanted):
                 bad = [f"{n}: {models[n]['error']}" for n in wanted if models[n].get("error")]
                 if bad:
                     return "fail", "; ".join(bad)[:200]
-                return "ok", " · ".join(f"{n} loaded in {models[n].get('load_s')} s"
-                                        + (f" on {'GPU' if models[n].get('device') == 'xpu' else 'CPU'}"
-                                           if models[n].get("device") else "")
-                                        for n in wanted) + f" ({inst.get('runtime')})"
+                msg = " · ".join(f"{n} loaded in {models[n].get('load_s')} s"
+                                 + (f" on {'GPU' if models[n].get('device') == 'xpu' else 'CPU'}"
+                                    if models[n].get("device") else "")
+                                 for n in wanted) + f" ({inst.get('runtime')})"
+                if skipped:
+                    return "warn", (msg + " · " + "; ".join(f"{n} {why}" for n, why in skipped.items()))[:300]
+                return "ok", msg
             time.sleep(2)
         return "fail", f"models still loading after {sidecar_wait_s:.0f} s"
 
@@ -369,6 +376,9 @@ def build_default_checks(mode: str, *, kill_switch, risk_governor, fleet, autopi
             from cryptoscope.agents.decision_models import QUESTIONS, MetaLabeler, build_state
             if decision_sidecar is None or not (decision_sidecar.installed().get("weights") or {}).get(name):
                 return "warn", "not installed"
+            why = (getattr(decision_sidecar, "skipped", None) or {}).get(name)
+            if why:
+                return "warn", why
             t0 = time.time()
             try:
                 res = MetaLabeler(timeout=120).ask(build_state(symbol, "BUY", 1.0, 0.9948, 1.0075, 4,

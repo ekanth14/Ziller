@@ -10,9 +10,9 @@ Environment
     ZILLERS_MODELS_DIR      default work/models (weights downloaded by scripts/download_decision_models.py)
     ZILLERS_SIDECAR_MODELS  default "thx02,laya"
     ZILLERS_SIDECAR_PRELOAD "1" loads every model at start-up instead of on first use
-    ZILLERS_SIDECAR_DEVICE  "auto" (Intel Arc GPU via PyTorch XPU when visible, else CPU), "xpu" or "cpu";
-                            ZILLERS_SIDECAR_DEVICE_THX02 / _LAYA override one model. Defaults: Laya auto, THX-02 cpu
-                            (it does not fit on the GPU beside Ollama's debate model; see DEFAULT_DEVICE). Measured on
+    ZILLERS_SIDECAR_DEVICE  "cpu" (default for both models), "auto" (Intel Arc GPU via PyTorch XPU when visible,
+                            else CPU) or "xpu"; ZILLERS_SIDECAR_DEVICE_THX02 / _LAYA override one model (see
+                            DEFAULT_DEVICE for why the GPU is opt-in). Measured on
                             the Arc 140T in WSL, warm decision: Laya 0.64 s CPU -> 0.21 s GPU, THX-02 5.5 s -> 1.2 s.
 
 API
@@ -42,10 +42,13 @@ HOST = "127.0.0.1"
 MAX_BODY = 64 * 1024
 
 
-# The Arc 140T shares ~16 GB with Windows (~3 GB) and Ollama's fleet debate model (qwen3:8b, 6.3 GB, always loaded
-# while the fleet runs). Laya (~1 GB) fits beside them; THX-02 (~9 GB in bfloat16) does not, so it stays on the CPU
-# unless ZILLERS_SIDECAR_DEVICE_THX02=xpu (4.7x faster when Ollama is not using the GPU).
-DEFAULT_DEVICE = {"thx02": "cpu"}
+# Both models run on the CPU by default, as they did until 28 Nov (THX-02 + Laya answered every trade beside Ollama).
+# The Arc 140T shares system RAM with Windows and Ollama's fleet debate model (qwen3:8b on the iGPU, 6.3 GB): THX-02
+# (~9 GB) does not fit on it, and Laya on the GPU holds ~6.5 GB of RAM (process + GPU memory) instead of 2.6 GB on the
+# CPU, which left no room for THX-02; a GPU Laya starting up beside THX-02 also froze THX-02's load at 0 %. On the CPU
+# THX-02's bfloat16 weights are read from the safetensors file through the page cache, so both load in ~8 s and a
+# decision takes ~6 s. ZILLERS_SIDECAR_DEVICE(_LAYA/_THX02)=auto|xpu opts into the GPU (Laya 0.6 s -> 0.2 s).
+DEFAULT_DEVICE = {"thx02": "cpu", "laya": "cpu"}
 
 
 def pick_device(name: str = "") -> str:

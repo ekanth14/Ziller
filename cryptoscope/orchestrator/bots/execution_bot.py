@@ -5,6 +5,7 @@ from contextlib import closing
 import json
 import hashlib
 import logging
+import os
 import math
 from pathlib import Path
 import sqlite3
@@ -110,6 +111,7 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         self.active_orders: Dict[str, Dict[str, Any]] = {}
         self.cached_intents: Dict[str, TradeIntent] = {}
         self.last_exchange_reconciliation = 0.0
+        self.parked_symbols: Dict[str, str] = {}   # symbol -> mode of an open position another fleet owns
         self.last_emergency_poll = 0.0
 
         # Every halt raises a CRITICAL alert (deduplicated), whichever code path triggered it
@@ -126,10 +128,20 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         self.subscribe(MarketUpdate)
 
     def _on_halt(self, snapshot: Dict[str, Any]) -> None:
-        """Publish a CRITICAL SystemAlert for a durable halt (thread-safe, 60s per-reason dedup)."""
+        """Publish a CRITICAL SystemAlert for a durable halt (thread-safe, 60s per-reason dedup).
+
+        A halt re-raised while the latch is already set for the same reason (the per-minute exchange check re-halts
+        until an admin releases it) alerts once per fleet start, then reminds at most every ZILLERS_HALT_REMINDER_S
+        (default 1 h) instead of every minute."""
         reason = str(snapshot.get('reason', ''))
         now = time.time()
-        if now - self._last_halt_alert.get(reason, 0.0) < 60.0:
+        window = 60.0
+        if snapshot.get('repeat'):
+            try:
+                window = max(60.0, float(os.environ.get('ZILLERS_HALT_REMINDER_S', '3600')))
+            except ValueError:
+                window = 3600.0
+        if reason in self._last_halt_alert and now - self._last_halt_alert[reason] < window:
             return
         self._last_halt_alert[reason] = now
         loop = self._loop
@@ -260,6 +272,17 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         try:
             conn.row_factory = sqlite3.Row
             rows = conn.execute("SELECT * FROM positions").fetchall()
+            # PAPER and TESTNET fleets share this database. A fleet only takes over its own positions: a TESTNET fleet
+            # that loaded the PAPER fleet's simulated positions (stop ids "paper_stop_...") asked Binance for those
+            # stops, could not match them and halted every minute ("Exchange protection mismatch"). Positions of the
+            # other mode stay in the database untouched for their own fleet. Rows of unknown mode still load in
+            # TESTNET, where they halt for reconciliation as before.
+            parked = [r for r in rows if not self._owns_mode(r["mode"])]
+            rows = [r for r in rows if self._owns_mode(r["mode"])]
+            self.parked_symbols = {r["symbol"]: str(r["mode"]) for r in parked}
+            if parked:
+                logger.info("[%s] Left %d %s position(s) for their own fleet: %s", self.name, len(parked),
+                            "/".join(sorted({str(r["mode"]) for r in parked})), ", ".join(r["symbol"] for r in parked))
             for r in rows:
                 self.active_positions[r["symbol"]] = {
                     "symbol": r["symbol"],
@@ -278,7 +301,8 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
             for p in self.active_positions.values():
                 p.setdefault('expires_at', float(p.get('created_at') or time.time()) + 16 * BAR_SECONDS)
                 p.setdefault('peak', p.get('entry_price'))
-            pending=conn.execute("SELECT * FROM orders WHERE status='RECONCILE_REQUIRED'").fetchall()
+            pending=[o for o in conn.execute("SELECT * FROM orders WHERE status='RECONCILE_REQUIRED'").fetchall()
+                     if self._owns_mode(o['mode'])]
             for row in pending:
                 self.active_orders[row['order_id']]=dict(row)
                 if row['order_id'].startswith('close_') and row['symbol'] in self.active_positions:
@@ -288,6 +312,12 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
             logger.info("[%s] State reconciled: %d active positions loaded.", self.name, len(self.active_positions))
         finally:
             conn.close()
+
+    def _owns_mode(self, mode: Any) -> bool:
+        """Whether a persisted position/order of `mode` belongs to this fleet. PAPER never touches exchange
+        positions; TESTNET leaves PAPER's simulated ones alone but still loads unknown/LIVE rows (and halts on them)."""
+        from cryptoscope.orchestrator.fleet_modes import fleet_owns
+        return fleet_owns(self.mode, mode)
 
     def _save_position_db(self, pos: Dict[str, Any]) -> None:
         conn = connect_database(str(self.db_path))
@@ -370,6 +400,11 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
             # Backstop for RiskBot's one-position-per-coin gate: a second entry would overwrite the tracked
             # position, orphaning the earlier fills from their stop and target.
             logger.warning("[%s] Refusing second entry on %s: a position is already open", self.name, symbol)
+            return
+        if symbol in self.parked_symbols:
+            # the positions table is keyed by symbol: an entry here would overwrite the other mode's open position
+            logger.warning("[%s] Refusing entry on %s: the %s fleet still holds it", self.name, symbol,
+                           self.parked_symbols[symbol])
             return
 
         # Mode check

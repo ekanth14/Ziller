@@ -188,12 +188,24 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     _insight_cache = {}   # signal-source accuracy, 5 min
 
     def _fleet_positions_open():
+        """Open positions held by the running fleet. PAPER and TESTNET share the database, so positions of the other
+        mode do not block a switch to that mode or a rotation (28 Nov: PAPER rows blocked START ALL in PAPER, the old
+        TESTNET fleet kept running and halted again). Fleet stopped: every row counts."""
         db = ROOT / "work" / "runtime" / "orchestrator_execution.db"
         if not db.is_file():
             return 0
+        from cryptoscope.orchestrator.fleet_modes import fleet_owns
+        try:
+            st = fleet.status()
+            running_mode = st.get("mode") if st.get("running") else None
+        except Exception:  # noqa: BLE001
+            running_mode = None
         try:
             with sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=5) as conn:
-                return int(conn.execute("SELECT count(*) FROM positions").fetchone()[0])
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(positions)")}
+                if running_mode is None or "mode" not in cols:
+                    return int(conn.execute("SELECT count(*) FROM positions").fetchone()[0])
+                return sum(1 for (m,) in conn.execute("SELECT mode FROM positions") if fleet_owns(running_mode, m))
         except sqlite3.Error:
             return 1  # unknown -> treat as holding, so the autopilot never rotates blindly
 
