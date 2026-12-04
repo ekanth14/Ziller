@@ -12,6 +12,7 @@ Threshold defaults to 0.25 x the bar's ATR as a fraction of price, so noise is n
 """
 from __future__ import annotations
 
+import math
 import sqlite3
 import threading
 import time
@@ -94,6 +95,42 @@ class AIJournal:
                 f"FROM ai_decisions{cond} GROUP BY system ORDER BY avg(correct) DESC", args).fetchall()
             recent = db.execute(f"SELECT system, symbol, interval, bar_time, action, price, fwd_return, correct FROM ai_decisions{cond} "
                                 "ORDER BY bar_time DESC, system LIMIT 40", args).fetchall()
+            scored = db.execute(f"SELECT system, action, fwd_return, threshold, correct FROM ai_decisions{cond}"
+                                f"{' AND' if cond else ' WHERE'} scored_at IS NOT NULL", args).fetchall()
+        by: Dict[str, List[Any]] = {}
+        for r in scored:
+            by.setdefault(r["system"], []).append(r)
+        systems = []
+        for r in rows:
+            d = dict(r)
+            d.update(skill_vs_luck(by.get(r["system"], []), self.horizon))
+            systems.append(d)
         return {"horizon_bars": self.horizon,
-                "systems": [dict(r) for r in rows],
+                "systems": systems,
                 "recent": [dict(r) for r in recent]}
+
+
+def _constant_correct(action: str, fwd: float, th: float) -> bool:
+    return fwd > th if action == "BUY" else fwd < -th if action == "SELL" else abs(fwd) <= th
+
+
+def skill_vs_luck(rows: List[Any], horizon: int) -> Dict[str, Any]:
+    """Is a system's hit rate better than the best ALWAYS-BUY / ALWAYS-SELL / ALWAYS-HOLD rule on the same bars?
+    (Alpha Arena lesson: most model leaderboards are luck.) Decisions on consecutive bars share most of their
+    `horizon`-bar outcome, so the binomial test uses n / horizon independent decisions."""
+    n = len(rows)
+    if n < 10:
+        return {"skill": "too few scored", "baseline": None, "baseline_hit": None, "p_skill": None, "n_effective": 0}
+    hits = sum(int(r["correct"] or 0) for r in rows)
+    base = {a: sum(_constant_correct(a, r["fwd_return"], r["threshold"]) for r in rows) / n for a in ("BUY", "SELL", "HOLD")}
+    best = max(base, key=base.get)
+    p0 = min(max(base[best], 1e-6), 1 - 1e-6)
+    n_eff = max(1, n // max(1, horizon))
+    k = round(hits / n * n_eff)
+    sd = math.sqrt(n_eff * p0 * (1 - p0))
+    z = (k - 0.5 - n_eff * p0) / sd if sd > 0 else 0.0
+    p = 0.5 * math.erfc(z / math.sqrt(2))
+    verdict = ("beats the best constant rule" if p < 0.05 else
+               "no better than always-" + best if hits / n <= p0 else "ahead, but could be luck")
+    return {"skill": verdict, "baseline": "always " + best, "baseline_hit": base[best], "p_skill": p,
+            "n_effective": n_eff}

@@ -1,6 +1,17 @@
 """Tests use independent governor databases; never clear production state."""
+import os
+
 import pytest
 from cryptoscope.security.halt_state import GovernorState
+
+# cryptoscope.research.settings copies .env into os.environ on import; blank the credentials first so no test can
+# reach the owner's Telegram or an exchange account (28 Nov 23:54: a candle-replay test sent "POSITION CLOSED ·
+# BTCUSDT +$1,123.85" to the owner). Blank, not unset: the loader only fills keys that are missing.
+CREDENTIAL_KEYS = ('TELEGRAM_BOT_TOKEN', 'TELEGRAM_OWNER_CHAT_ID', 'TELEGRAM_OWNER_USER_ID', 'TELEGRAM_CHAT_ID',
+                   'EXCHANGE_API_KEY', 'EXCHANGE_API_SECRET', 'BINANCE_TESTNET_API_KEY', 'BINANCE_TESTNET_API_SECRET',
+                   'BINANCE_LIVE_API_KEY', 'BINANCE_LIVE_API_SECRET')
+for _key in CREDENTIAL_KEYS:
+    os.environ[_key] = ''
 
 
 @pytest.fixture(autouse=True)
@@ -12,6 +23,19 @@ def isolated_governor_state(tmp_path, monkeypatch):
     monkeypatch.setenv('ZILLERS_ENTRY_MODE', 'taker')  # never the live paper account's maker / BNB settings
     monkeypatch.setenv('ZILLERS_BNB_FEES', '0')
     monkeypatch.setenv('ZILLERS_MEMES', '0')  # meme sleeve fetches live tickers; tests opt in
+    monkeypatch.setenv('ZILLERS_LEARNING', '0')  # no learning agent on the live work/runtime from test dashboards
+    for key in CREDENTIAL_KEYS:  # no real Telegram messages or exchange calls from a test
+        monkeypatch.setenv(key, '')
+    # test dashboards: no paper bots / price alerts / discovery on the live work/runtime, and the notify sender
+    # (which falls back to reading .env itself) and FleetManager.notify (a child process) never reach Telegram
+    monkeypatch.setenv('ZILLERS_PAPER_BOTS', '0')
+    monkeypatch.setenv('ZILLERS_PRICE_ALERTS', '0')
+    monkeypatch.setenv('ZILLERS_DISCOVERY_SCHEDULER', '0')
+    from cryptoscope.telegram import notify
+    monkeypatch.setattr(notify.read_config, '__defaults__', (tmp_path / 'no-telegram.env',))
+    monkeypatch.setattr(notify.configured, '__defaults__', (tmp_path / 'no-telegram.env',))
+    from cryptoscope.desk.fleet import FleetManager
+    monkeypatch.setattr(FleetManager, 'notify', lambda self, text: {'ok': False, 'error': 'Telegram is off in tests'})
     from cryptoscope.agents import decision_models
     monkeypatch.setattr(decision_models, 'RUNTIME_FILE', tmp_path / 'no_sidecar.json')  # never the live sidecar
     GovernorState(path).resume_local_admin(admin_reauthenticated=True, actor='isolated-test-admin')

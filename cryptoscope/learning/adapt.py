@@ -33,7 +33,9 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from pathlib import Path
@@ -112,11 +114,32 @@ def regime(fetch: Callable, out_file: Path, now: float) -> Dict[str, Any]:
     doc = {"at": now, "regime": "bull" if last == 1 else "bear", "budget_factor": 1.0 if last == 1 else 0.5,
            "model": "statistical jump model on BTC 4h closes (fit window 250, refit every 20 bars)",
            "bars": len(c), "since_bars": next((i for i, s in enumerate(reversed(states)) if s != last), len(states))}
-    Path(out_file).parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(out_file).with_suffix(".tmp")
-    tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
-    tmp.replace(out_file)
+    _write_json(Path(out_file), doc)
     return doc
+
+
+def _write_json(path: Path, doc: Dict[str, Any]) -> None:
+    """Atomic write through a temp file unique to this process and thread. A shared "<name>.tmp" let two reviews
+    running at once interleave their bytes: 28 Nov 23:39 adapt_state.json ended in a stray "}" and START ALL read
+    it as "last adapt never". With a unique temp name the last writer wins and the file is always whole."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(doc, indent=1, default=float), encoding="utf-8")
+        with _WRITE_LOCK:                       # threads of this process take turns
+            for attempt in range(40):           # Windows: another process replacing or reading it -> Access denied
+                try:
+                    os.replace(tmp, path)
+                    break
+                except PermissionError:
+                    if attempt == 39:
+                        raise
+                    time.sleep(0.05)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+_WRITE_LOCK = threading.Lock()
 
 
 def scale_out_choice(ctl, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -258,9 +281,7 @@ def run(agent, now: float, progress: Callable[[str], None] = lambda _t: None) ->
     out["strategy_search"] = state.get("strategy_search")
     state["last"] = {k: v for k, v in out.items() if k != "changes"}
     state["last"]["at"] = now
-    tmp = state_file.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=1, default=float), encoding="utf-8")
-    tmp.replace(state_file)
+    _write_json(state_file, state)
     for c in out["changes"]:
         c.setdefault("at", now)
     return out

@@ -396,10 +396,14 @@ function renderJournal(d) {
   const j = d.ai_journal;
   if (!j || j.error || !j.systems) { $('journal').innerHTML = ''; return; }
   $('journal').innerHTML = `<div class="ai-head"><span><b>AI SCOREBOARD</b> <em>every AI call on ${esc(d.symbol)} ${esc(d.interval)}, scored ${j.horizon_bars} bars later</em></span></div>` +
-    (j.systems.length ? `<table class="tbl"><tr><th>SYSTEM</th><th class="num">CALLS</th><th class="num">SCORED</th><th class="num">HIT</th><th class="num">AVG EDGE</th><th class="num">B/H/S</th></tr>` +
+    (j.systems.length ? `<table class="tbl"><tr><th>SYSTEM</th><th class="num">CALLS</th><th class="num">SCORED</th><th class="num">HIT</th><th class="num">AVG EDGE</th><th class="num">B/H/S</th>` +
+      `<th class="num" title="Hit rate of the best ALWAYS-BUY / ALWAYS-SELL / ALWAYS-HOLD rule on the same bars">BEST CONSTANT</th>` +
+      `<th title="Binomial test against that rule, counting overlapping horizons once">SKILL vs LUCK</th></tr>` +
       j.systems.map(s => `<tr><td>${esc(s.system)}</td><td class="num">${s.n}</td><td class="num">${s.scored}</td>` +
         `<td class="num">${s.hit == null ? '—' : Math.round(s.hit * 100) + '%'}</td><td class="num ${cls(s.edge)}">${s.edge == null ? '—' : pct(s.edge)}</td>` +
-        `<td class="num muted">${s.buys}/${s.holds}/${s.sells}</td></tr>`).join('') + '</table>'
+        `<td class="num muted">${s.buys}/${s.holds}/${s.sells}</td>` +
+        `<td class="num muted">${s.baseline_hit == null ? '—' : `${esc(s.baseline)} ${Math.round(s.baseline_hit * 100)}%`}</td>` +
+        `<td class="${s.p_skill != null && s.p_skill < 0.05 ? 'up' : 'muted'}">${esc(s.skill || '—')}${s.p_skill == null ? '' : ` (p ${s.p_skill.toFixed(2)})`}</td></tr>`).join('') + '</table>'
       : '<div class="muted">Recording starts now; scores appear once the horizon bars close.</div>');
 }
 function renderAll(d) { renderHeader(d); renderCharts(d); renderMesh(d); renderAI(d); renderJournal(d); renderVotes(d); renderEquity(d); renderTranscript(d); renderBook(d); }

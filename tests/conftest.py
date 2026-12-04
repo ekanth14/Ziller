@@ -1,7 +1,19 @@
 """Root tests get the same isolation as cryptoscope/tests: never touch production governor state."""
+import os
+
 import pytest
 
 from cryptoscope.security.halt_state import GovernorState
+
+# Importing cryptoscope.research.settings copies every .env key that is not already set into os.environ, so a test
+# that builds an OrchestratorEngine found the real Telegram token and sent its replayed trades to the owner
+# (28 Nov 23:54: "POSITION CLOSED · BTCUSDT (TAKE_PROFIT) +$1,123.85, hold 1s", a candle replay, never a trade).
+# Blank (not unset) so that loader leaves them alone; set before any test module is imported, and again per test.
+CREDENTIAL_KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_CHAT_ID", "TELEGRAM_OWNER_USER_ID", "TELEGRAM_CHAT_ID",
+                   "EXCHANGE_API_KEY", "EXCHANGE_API_SECRET", "BINANCE_TESTNET_API_KEY", "BINANCE_TESTNET_API_SECRET",
+                   "BINANCE_LIVE_API_KEY", "BINANCE_LIVE_API_SECRET")
+for _key in CREDENTIAL_KEYS:
+    os.environ[_key] = ""
 
 
 @pytest.fixture(autouse=True)
@@ -13,6 +25,28 @@ def isolated_governor_state(tmp_path, monkeypatch):
     monkeypatch.setenv("ZILLERS_ENTRY_MODE", "taker")  # never the live paper account's maker / BNB settings
     monkeypatch.setenv("ZILLERS_BNB_FEES", "0")
     monkeypatch.setenv("ZILLERS_MEMES", "0")  # meme sleeve fetches live tickers; tests opt in
+    # every test dashboard (handler_for) would start a learning agent on the live work/runtime; several of them
+    # reviewing at once corrupted adapt_state.json (28 Nov 23:39) and wrote lessons from inside a test run
+    monkeypatch.setenv("ZILLERS_LEARNING", "0")
+    for key in CREDENTIAL_KEYS:              # no real Telegram messages or exchange calls from a test
+        monkeypatch.setenv(key, "")
+    _no_live_side_effects(monkeypatch, tmp_path)
     from cryptoscope.agents import decision_models
     monkeypatch.setattr(decision_models, "RUNTIME_FILE", tmp_path / "no_sidecar.json")   # never the live sidecar
     GovernorState(path).resume_local_admin(admin_reauthenticated=True, actor="isolated-test-admin")
+
+
+def _no_live_side_effects(monkeypatch, tmp_path):
+    """A test dashboard (handler_for) must not run the live background loops or message the owner.
+
+    - paper grid/DCA bots and price alerts would run on work/runtime/paperbots.db and price_alerts.json;
+    - telegram/notify.py falls back to reading .env itself when the environment is blank, and the dashboard and
+      FleetManager.notify (a child process no monkeypatch reaches) send through it."""
+    monkeypatch.setenv("ZILLERS_PAPER_BOTS", "0")
+    monkeypatch.setenv("ZILLERS_PRICE_ALERTS", "0")
+    monkeypatch.setenv("ZILLERS_DISCOVERY_SCHEDULER", "0")
+    from cryptoscope.telegram import notify
+    monkeypatch.setattr(notify.read_config, "__defaults__", (tmp_path / "no-telegram.env",))
+    monkeypatch.setattr(notify.configured, "__defaults__", (tmp_path / "no-telegram.env",))
+    from cryptoscope.desk.fleet import FleetManager
+    monkeypatch.setattr(FleetManager, "notify", lambda self, text: {"ok": False, "error": "Telegram is off in tests"})
