@@ -4,12 +4,21 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 113 · Fix 43 · Modification 14 · Deletion 23 · Docs 45 · Security 2 · Test 3
+Totals: Upgrade 114 · Fix 43 · Modification 14 · Deletion 23 · Docs 46 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
+## 2026-12-04 (Friday)
+
+- **16:23 IST** · **Upgrade** · feat: strategy verdict ladder, factor IC lab, Chronos forecasts, skill-vs-luck scoreboard (`1ac6916`, Ekanth B S)
+  - Files: +19 added · ~5 modified · −0 deleted
+  - Added: `cryptoscope/desk/verdict.py`, `cryptoscope/engines/__init__.py`, `cryptoscope/engines/avellaneda_stoikov.py`, `cryptoscope/engines/jobs.py`, `cryptoscope/engines/l2_recorder.py`, `cryptoscope/engines/runner.py`, `cryptoscope/engines/workers/chronos_forecast.py`, `cryptoscope/engines/workers/hft_mm.py` … and 11 more
+  - Details: From a scan of 31 similar open-source projects (docs/COMPETITOR_SCAN.md): desk/verdict.py: trial ledger (deflated Sharpe counts every distinct trial), run-length-preserving random-placement and flipped nulls, clock gauntlet on resampled bars, sealed forward holdout opened once, data/result/code hashes quant/factor_ic.py: cross-sectional rank IC / ICIR / t-stat, lag decay and quintile spreads for 22 causal factors on a cleaned crypto universe engines/: research engines in their own envs (VectorBT, NautilusTrader, HftBacktest + Avellaneda-Stoikov, TensorTrade PPO, Chronos-Bolt), credentials stri
+
 ## 2026-11-28 (Saturday)
 
+- **23:51 IST** · **Docs** · docs: update CHANGES.md (`5341878`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **23:50 IST** · **Fix** · fix: fleets keep to their own positions; THX-02 + Laya run again; Telegram over IPv4 (`7ea2fc6`, Ekanth B S)
   - Files: +4 added · ~10 modified · −0 deleted
   - Added: `cryptoscope/orchestrator/fleet_modes.py`, `cryptoscope/telegram/net.py`, `tests/test_fleet_mode_isolation.py`, `tests/test_telegram_delivery_retry.py`
