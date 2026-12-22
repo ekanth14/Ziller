@@ -2668,11 +2668,22 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     return Handler
 
 
-def main():
+def argument_parser():
     parser = argparse.ArgumentParser(description="ZILLERS institutional crypto terminal")
     parser.add_argument("--port", type=int, default=8900)
+    # A flag, not the HOST variable: some shells set HOST, and that must never open the server to the network.
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="address to listen on; the default accepts this computer only (Docker needs 0.0.0.0)")
     parser.add_argument("--config", type=Path)
-    args = parser.parse_args()
+    return parser
+
+
+def make_server(args, handler):
+    return ThreadingHTTPServer((args.host, args.port), handler)
+
+
+def main():
+    args = argument_parser().parse_args()
 
     validate_startup()
 
@@ -2704,8 +2715,8 @@ def main():
     coinbase_feed.start()
     kraken_feed.start()
 
-    server = ThreadingHTTPServer(
-        ("127.0.0.1", args.port),
+    server = make_server(
+        args,
         handler_for(
             DashboardData(ROOT, load_config(args.config)),
             auth_store,

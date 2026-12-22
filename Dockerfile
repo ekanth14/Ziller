@@ -37,6 +37,7 @@ COPY --from=builder /install /usr/local
 # Copy application source code
 COPY --chown=zillers:zillers cryptoscope ./cryptoscope
 COPY --chown=zillers:zillers core ./core
+COPY --chown=zillers:zillers config ./config
 COPY --from=builder --chown=zillers:zillers /native_out ./core/quant/_native
 COPY --chown=zillers:zillers .env.example ./
 COPY --chown=zillers:zillers pytest.ini ./
@@ -46,8 +47,6 @@ RUN mkdir -p /app/work/runtime /app/data && chown -R zillers:zillers /app/work /
 
 USER zillers
 
-ENV HOST=0.0.0.0
-ENV PORT=8900
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 
@@ -56,4 +55,6 @@ EXPOSE 8900
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -f http://localhost:8900/health || exit 1
 
-ENTRYPOINT ["python", "-m", "cryptoscope.dashboard", "--port", "8900"]
+# Inside the container the server must listen on every address, or the published port reaches nothing.
+# docker-compose.yml publishes it to this computer only.
+ENTRYPOINT ["python", "-m", "cryptoscope.dashboard", "--host", "0.0.0.0", "--port", "8900"]

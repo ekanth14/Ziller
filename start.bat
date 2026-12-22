@@ -17,7 +17,7 @@ if not exist .env (
     if exist .env.example (
         echo [WARN] .env not found. Copying .env.example to .env...
         copy .env.example .env >nul
-        echo [ACTION REQUIRED] Please edit .env to set a strong ADMIN_INITIAL_PASSWORD before launching.
+        echo [ACTION REQUIRED] Please edit .env to set ADMIN_EMAIL and a strong ADMIN_INITIAL_PASSWORD before launching.
         exit /b 1
     ) else (
         echo [ERROR] Neither .env nor .env.example found!

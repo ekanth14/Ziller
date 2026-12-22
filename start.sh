@@ -16,7 +16,7 @@ if [ ! -f .env ]; then
     if [ -f .env.example ]; then
         echo "[WARN] .env not found. Initializing from .env.example..."
         cp .env.example .env
-        echo "[ACTION REQUIRED] Please edit .env to configure ADMIN_INITIAL_PASSWORD."
+        echo "[ACTION REQUIRED] Please edit .env to set ADMIN_EMAIL and ADMIN_INITIAL_PASSWORD."
         exit 1
     else
         echo "[ERROR] .env file is missing!"
