@@ -4,12 +4,17 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 122 · Fix 47 · Modification 14 · Deletion 23 · Docs 56 · Security 2 · Test 3
+Totals: Upgrade 122 · Fix 47 · Modification 15 · Deletion 23 · Docs 57 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **01:50 IST** · **Modification** · chore(release): version 1.1.0 (`d81ce1f`, Ekanth B S)
+  - Files: +0 added · ~6 modified · −0 deleted
+  - Details: README and release notes describe the Flow page and the other new features, and the flow charts show them. The release smoke test now also opens the Flow page.
+- **01:44 IST** · **Docs** · docs: update CHANGES.md (`f2b09ee`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **01:44 IST** · **Docs** · docs: Flow page, December features and the roadmap comparison (`2280505`, Ekanth B S)
   - Files: +2 added · ~2 modified · −0 deleted
   - Added: `docs/FLOW_AND_DERIVATIVES.md`, `docs/images/screen-flow.webp`
