@@ -209,7 +209,7 @@ The native parts are optional. Build them with `python rust/build.py` and `pytho
 .venv\Scripts\python -m pytest -q
 ```
 
-There are 1,388 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
+There are 1,393 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
 
 ## Documentation
 
