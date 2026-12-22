@@ -1,0 +1,172 @@
+-- Machine-checked proofs about the pre-trade risk gate, in AnTT, the proof language of Anthropic's Rattle.
+--
+-- The model follows cryptoscope/execution/governor.py RiskGovernor.check_pre_trade and ocaml/risk_gate/bin/gate.ml,
+-- check by check. Money is in whole cents and limits are in basis points (1/100 of a percent), so 10000 is the whole.
+-- What is proved is this model, not the Python text: tests/test_shadow_risk_gate.py compares Python with OCaml.
+-- The model has no NaN and no negative amounts. The Python gate must be given real, finite numbers for it to apply.
+--
+-- Check it with:  wsl -d Ubuntu --exec sh rattle/risk_gate/check_wsl.sh
+from Prim.Native.Nat use max, ℕ, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use leb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.Path use refl, ◌≡◌
+
+data Action : Type 0 where
+  long buy close sell unknown : Action
+
+record Config : Type 0 where
+  position_bps : ℕ
+  drawdown_bps : ℕ
+  daily_loss_bps : ℕ
+  max_orders : ℕ
+  max_trades : ℕ
+  max_feed_age : ℕ
+  max_divergence : ℕ
+
+record State : Type 0 where
+  halted : Bool
+  peak : ℕ
+  trades_24h : ℕ
+  cooling_down : Bool
+
+record Request : Type 0 where
+  action : Action
+  requested : ℕ
+  equity : ℕ
+  open_orders : ℕ
+  feed_age : ℕ
+  divergence : ℕ
+  day_loss : ℕ
+  day_start : ℕ
+  symbol_allowed : Bool
+  token_danger : Bool
+
+is_entry : Action → Bool
+is_entry long = true
+is_entry buy = true
+is_entry close = false
+is_entry sell = false
+is_entry unknown = false
+
+is_valid : Action → Bool
+is_valid long = true
+is_valid buy = true
+is_valid close = true
+is_valid sell = true
+is_valid unknown = false
+
+-- the highest equity seen, this request's included
+new_peak : State → Request → ℕ
+new_peak s r = max s.peak r.equity
+
+drawdown_hit : Config → State → Request → Bool
+drawdown_hit c s r =
+    ltb 0 (new_peak s r) && leb (c.drawdown_bps * new_peak s r) ((new_peak s r - r.equity) * 10000)
+
+daily_loss_hit : Config → Request → Bool
+daily_loss_hit c r = ltb 0 r.day_start && leb (c.daily_loss_bps * r.day_start) (r.day_loss * 10000)
+
+too_big : Config → Request → Bool
+too_big c r = ltb 0 r.equity && is_entry r.action && ltb (r.equity * c.position_bps) (r.requested * 10000)
+
+-- the eleven checks, in the order of the Python code
+breach : Config → State → Request → Bool
+breach c s r =
+    ltb c.max_feed_age r.feed_age
+    || ltb c.max_divergence r.divergence
+    || not r.symbol_allowed
+    || s.cooling_down
+    || leb c.max_trades s.trades_24h
+    || drawdown_hit c s r
+    || daily_loss_hit c r
+    || not (is_valid r.action)
+    || too_big c r
+    || leb c.max_orders r.open_orders
+    || r.token_danger
+
+allowed : Config → State → Request → Bool
+allowed c s r = not s.halted && not (breach c s r)
+
+halted_after : Config → State → Request → Bool
+halted_after c s r = s.halted || drawdown_hit c s r || daily_loss_hit c r
+
+-- 1. While the emergency halt is on, nothing is allowed.
+halt_blocks_everything : (c : Config) (s : State) (r : Request) → s.halted ≡ true → allowed c s r ≡ false
+unfolding allowed
+halt_blocks_everything c s r h = grind_qf
+
+-- 2. The gate never switches a halt off.
+halt_stays : (c : Config) (s : State) (r : Request) → s.halted ≡ true → halted_after c s r ≡ true
+unfolding halted_after
+halt_stays c s r h = grind_qf
+
+-- 3. An allowed entry is never larger than the position cap, as long as the account holds something.
+entry_within_cap :
+    (c : Config) (s : State) (r : Request)
+    → allowed c s r ≡ true
+    → is_entry r.action ≡ true
+    → 0 < r.equity
+    → r.requested * 10000 ≤ r.equity * c.position_bps
+unfolding allowed breach too_big
+entry_within_cap c s r ok entry funded = grind_qf
+
+-- 4. Nothing is allowed once the daily loss limit is reached, and reaching it halts trading.
+allowed_means_daily_loss_ok :
+    (c : Config) (s : State) (r : Request)
+    → allowed c s r ≡ true
+    → 0 < r.day_start
+    → r.day_loss * 10000 < c.daily_loss_bps * r.day_start
+unfolding allowed breach daily_loss_hit
+allowed_means_daily_loss_ok c s r ok started = grind_qf
+
+daily_loss_halts :
+    (c : Config) (s : State) (r : Request)
+    → 0 < r.day_start
+    → c.daily_loss_bps * r.day_start ≤ r.day_loss * 10000
+    → halted_after c s r ≡ true
+unfolding halted_after daily_loss_hit
+daily_loss_halts c s r started lost = grind_qf
+
+-- 5. The same for the drawdown from the highest equity.
+allowed_means_drawdown_ok :
+    (c : Config) (s : State) (r : Request)
+    → allowed c s r ≡ true
+    → 0 < new_peak s r
+    → (new_peak s r - r.equity) * 10000 < c.drawdown_bps * new_peak s r
+unfolding allowed breach drawdown_hit
+allowed_means_drawdown_ok c s r ok seen = grind_qf
+
+drawdown_halts :
+    (c : Config) (s : State) (r : Request)
+    → 0 < new_peak s r
+    → c.drawdown_bps * new_peak s r ≤ (new_peak s r - r.equity) * 10000
+    → halted_after c s r ≡ true
+unfolding halted_after drawdown_hit
+drawdown_halts c s r seen fell = grind_qf
+
+-- 6. The highest equity never goes down, so a loss cannot hide an earlier peak.
+peak_never_falls : (s : State) (r : Request) → s.peak ≤ new_peak s r
+unfolding new_peak
+peak_never_falls s r = omega
+
+-- 7. A second gate that must also agree can only block: whatever both allow, the first one allowed.
+second_gate_only_blocks : (first second : Bool) → (first && second) ≡ true → first ≡ true
+second_gate_only_blocks a b both = grind_qf
+
+-- 8. The gate is not simply always closed: this ordinary order passes (a $43.00 account, a $5.10 buy, a 20% cap).
+usual_limits : Config
+usual_limits = record {
+  position_bps = 2000; drawdown_bps = 1500; daily_loss_bps = 300; max_orders = 5; max_trades = 20;
+  max_feed_age = 10; max_divergence = 100 }
+
+calm : State
+calm = record { halted = false; peak = 4300; trades_24h = 3; cooling_down = false }
+
+small_buy : Request
+small_buy = record {
+  action = buy; requested = 510; equity = 4300; open_orders = 1; feed_age = 1; divergence = 10; day_loss = 0;
+  day_start = 4300; symbol_allowed = true; token_danger = false }
+
+a_normal_order_passes : allowed usual_limits calm small_buy ≡ true
+unfolding allowed breach drawdown_hit daily_loss_hit too_big new_peak is_entry is_valid usual_limits calm small_buy
+a_normal_order_passes = refl

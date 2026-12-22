@@ -1,0 +1,17 @@
+[package]
+name = "zillers-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "ZILLERS hot loops: permutation test, jump-model regimes, regime labels"
+
+# No dependencies on purpose: it builds offline, and nothing third-party runs inside the trading process.
+[dependencies]
+
+[lib]
+name = "zillers_core"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+lto = true
+codegen-units = 1

@@ -15,6 +15,8 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from core.quant import rustcore
+
 
 def _raw_features(close: Sequence[float], w: int = 10) -> np.ndarray:
     """Rolling mean log return and rolling volatility, one row per bar after the first (unscaled)."""
@@ -76,9 +78,13 @@ def online_bull_states(close: Sequence[float], lam: float = 50.0, refit: int = 2
     if anchored:
         dt = float(np.median(np.diff(np.asarray(times, float)))) or 1.0
         warmup = max(warmup, fit_window + w + 1)                             # a full fit window before the first fit
+    refits = np.array([t >= warmup and ((int(round(float(times[t]) / dt)) if anchored else t - warmup) % refit == 0)
+                       for t in range(n)], dtype=bool)
+    fast = rustcore.jump_states(close, lam, warmup, decode_window, w, fit_window, refits)   # same states, in Rust
+    if fast is not None:
+        return fast
     for t in range(warmup, n):
-        due = (int(round(float(times[t]) / dt)) % refit == 0) if anchored else (t - warmup) % refit == 0
-        if due or (theta is None and not anchored):
+        if refits[t]:
             lo = max(0, t - fit_window - w) if fit_window else 0
             raw = _raw_features(close[lo: t + 1], w)
             if fit_window:
