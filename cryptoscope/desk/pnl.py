@@ -353,3 +353,62 @@ def build_pnl(runtime_dir: Path, paper_bots: Optional[List[Dict[str, Any]]] = No
         "top_vetoes": [{"reason": k, "count": v} for k, v in vetoes.most_common(8)],
         "last_signal_at": last_signal,
     }
+
+
+TZ_OFFSETS = {"UTC": 0, "IST": 19800}
+
+
+def build_daily(runtime_dir: Path, sign_ins: Optional[List[Dict[str, Any]]] = None, tz: str = "UTC",
+                since: Optional[float] = None, now: Optional[float] = None, days: int = 90) -> Dict[str, Any]:
+    """One row per calendar day in `tz` (IST or UTC), newest first: the fleet's closed trades that day (realised P&L,
+    wins / losses, win rate), fleet fees (journal fills), paper-bot fills and fees (paperbots.db), and the operator's
+    first sign-in and last sign-out (`sign_ins` from AuthStore.sign_in_history). Read-only; nothing is estimated:
+    a day without data for a column reports None. `since` marks days before the current paper account began."""
+    now = time.time() if now is None else now
+    runtime_dir = Path(runtime_dir)
+    off = TZ_OFFSETS.get(str(tz).upper(), 0)
+    tz = str(tz).upper() if str(tz).upper() in TZ_OFFSETS else "UTC"
+
+    def key(ts: float) -> int:
+        return int((float(ts) + off) // DAY * DAY)
+
+    rows: Dict[int, Dict[str, Any]] = {}
+
+    def row(ts: float) -> Dict[str, Any]:
+        k = key(ts)
+        if k not in rows:
+            rows[k] = {"realized": 0.0, "trades": 0, "wins": 0, "losses": 0, "fees": 0.0, "fills": 0,
+                       "bot_fills": 0, "bot_fees": 0.0, "login": None, "logins": 0, "logout": None, "logout_event": None}
+        return rows[k]
+
+    with closing(_ro(runtime_dir / "trading_journal.db") or sqlite3.connect(":memory:")) as jr:
+        for t in _rows(jr, "SELECT timestamp, pnl_usd FROM positions_closed"):
+            r, p = row(t["timestamp"]), float(t["pnl_usd"])
+            r["realized"] += p; r["trades"] += 1
+            r["wins" if p > 0 else "losses"] += 1
+        for f in _rows(jr, "SELECT timestamp, fee_usd FROM fills"):
+            r = row(f["timestamp"])
+            r["fees"] += float(f["fee_usd"] or 0); r["fills"] += 1
+    with closing(_ro(runtime_dir / "paperbots.db") or sqlite3.connect(":memory:")) as pb:
+        for f in _rows(pb, "SELECT ts, fee FROM bot_fills"):
+            r = row(f["ts"])
+            r["bot_fees"] += float(f["fee"] or 0); r["bot_fills"] += 1
+    for e in sorted(sign_ins or [], key=lambda e: e["ts"]):
+        r = row(e["ts"])
+        if e["event"] == "login":
+            r["logins"] += 1
+            r["login"] = r["login"] or float(e["ts"])
+        elif e["event"] in ("logout", "expired", "revoked"):
+            r["logout"], r["logout_event"] = float(e["ts"]), e["event"]
+
+    out = []
+    for k in sorted(rows, reverse=True)[:max(1, int(days))]:
+        r = rows[k]
+        start = k - off   # UTC epoch of local midnight
+        out.append({**r, "date": time.strftime("%Y-%m-%d", time.gmtime(k)), "day_start": start,
+                    "realized": round(r["realized"], 6), "fees": round(r["fees"], 6), "bot_fees": round(r["bot_fees"], 6),
+                    "win_rate": r["wins"] / r["trades"] if r["trades"] else None,
+                    "previous_account": since is not None and start + DAY <= since,
+                    "today": key(now) == k})
+    return {"status": "OK", "tz": tz, "generated_at": now, "account_since": since, "days": out,
+            "sign_ins_recorded": bool(sign_ins)}

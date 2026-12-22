@@ -8,34 +8,103 @@
 <link rel="stylesheet" href="/desk.css">
 <style>
   .live{display:flex;flex-direction:column;gap:12px;padding:14px 18px}
-  .ktot{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+  .ktot{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
   .ktot .kpi{border:1px solid var(--line);border-radius:var(--radius-sm);padding:8px 11px;background:var(--panel2);min-width:0}
   .ktot .k{color:var(--muted);font-size:10px;letter-spacing:.08em}
   .ktot .v{font:800 clamp(14px,1.3vw,19px)/1.25 var(--mono);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .ktot .s{color:var(--muted);font-size:10.5px;font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ktot .s{color:var(--muted);font-size:10.5px;line-height:1.35;font-family:var(--mono);display:-webkit-box;-webkit-line-clamp:2;
+           -webkit-box-orient:vertical;overflow:hidden}
   .ktot .hero{background:linear-gradient(160deg,rgba(255,255,255,.07),rgba(20,21,25,.6))}
 
-  /* Adaptive grid: columns and tile height are set from JS so every traded coin fits on screen. */
-  #grid{display:grid;gap:10px;grid-template-columns:repeat(var(--cols,3),minmax(0,1fr))}
-  .tile{position:relative;display:flex;flex-direction:column;min-width:0;height:var(--tile-h,300px);border:1px solid var(--line);
-        border-radius:var(--radius);background:var(--panel);box-shadow:var(--shadow);overflow:hidden;cursor:pointer;transition:border-color .15s,transform .15s}
+  /* Tiles: as many columns as fit at the chosen tile size (S / M / L); the page scrolls past that. */
+  .lv-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,360px);gap:12px;align-items:start}
+  .lv-side{position:sticky;top:10px;display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 20px);overflow:auto;min-width:0}
+  #grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--tile-w,300px)),1fr));align-content:start;min-width:0}
+  .tile{position:relative;display:flex;flex-direction:column;min-width:0;height:var(--tile-h,272px);border:1px solid var(--line);container-type:inline-size;
+        border-radius:var(--radius);background:var(--panel);box-shadow:var(--shadow);overflow:hidden;cursor:pointer;transition:border-color .15s}
   .tile:hover,.tile:focus-visible{border-color:rgba(220,225,235,.38);outline:none}
   .tile.pos{border-color:rgba(46,230,166,.35)}
   .tile.pos.loss{border-color:rgba(255,93,125,.35)}
-  .th{display:flex;align-items:baseline;gap:8px;padding:8px 11px 4px;min-width:0}
-  .th .sym{font:800 14px var(--mono);letter-spacing:.02em}
-  .th .px{font:700 13px var(--mono)}
-  .th .chg{font:600 11px var(--mono)}
-  .th .badge{margin-left:auto;font:700 9.5px var(--mono);letter-spacing:.06em;padding:2px 7px;border-radius:999px;border:1px solid var(--line);
-             color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:48%}
+  .tile.exit{border-style:dashed}
+  .tile.flash{animation:flash-buy 2.6s ease-out}
+  .tile.flash.sold{animation-name:flash-sell}
+  @keyframes flash-buy{0%,25%{box-shadow:0 0 0 2px var(--green),0 0 26px rgba(46,230,166,.55)}100%{box-shadow:var(--shadow)}}
+  @keyframes flash-sell{0%,25%{box-shadow:0 0 0 2px var(--amber),0 0 26px rgba(255,197,107,.5)}100%{box-shadow:var(--shadow)}}
+  .th{display:flex;align-items:baseline;gap:7px;padding:8px 10px 1px;min-width:0}
+  .th .sym{font:800 13.5px var(--mono);letter-spacing:.02em;flex:none}
+  .th .sym small{color:var(--muted);font-size:9.5px;font-weight:600}
+  .th .px{font:700 12.5px var(--mono);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .th .chg{font:600 10.5px var(--mono);flex:none}
+  .th .badge,.ovh .badge{font:700 9px var(--mono);letter-spacing:.06em;padding:2px 7px;border-radius:999px;border:1px solid var(--line);
+                         color:var(--muted);white-space:nowrap}
+  .th .badge{margin-left:auto;flex:none}
   .badge.in{color:var(--green);border-color:rgba(46,230,166,.45)}
-  .badge.blk{color:var(--amber);border-color:rgba(255,197,107,.4)}
+  .badge.blk{color:var(--red,#ff5c6c);border-color:rgba(255,92,108,.5)}
+  .ewatch{margin:0 0 8px;padding:8px 12px;border:1px solid rgba(255,92,108,.6);border-radius:6px;background:rgba(255,92,108,.08);color:#ffb3ba;font-size:12.5px}
+  .ewatch.pau{border-color:rgba(255,197,107,.5);background:rgba(255,197,107,.06);color:var(--amber)}
+  .ewatch.full{border-color:rgba(88,166,255,.45);background:rgba(88,166,255,.06);color:#9ccaff}
+  .badge.pau{color:var(--amber);border-color:rgba(255,197,107,.4)}
+  .badge.full{color:#58a6ff;border-color:rgba(88,166,255,.4)}
+  .badge.skp{color:var(--muted,#8b949e);border-color:rgba(139,148,158,.35)}
+  .badge.ex{color:var(--violet);border-color:rgba(177,140,255,.45)}
+  .tmeta{padding:0 10px 2px;font:600 10px/1.4 var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:14px}
   .tc{flex:1 1 auto;min-height:60px}
-  .tf{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:5px 11px 8px;border-top:1px solid var(--line);font-size:10px}
-  .tf span{display:block;color:var(--muted);letter-spacing:.05em;white-space:nowrap}
+  .tf{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 8px;padding:5px 10px 7px;border-top:1px solid var(--line);font-size:9.5px}
+  .tf span{display:block;color:var(--muted);letter-spacing:.05em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .tf b{display:block;font:700 11.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .empty-live{padding:40px 16px;text-align:center;color:var(--muted)}
+  @container (max-width:290px){.tf{grid-template-columns:repeat(2,minmax(0,1fr))}.th .chg{display:none}}
+  .empty-live{padding:40px 16px;text-align:center;color:var(--muted);grid-column:1/-1}
   .empty-live b{display:block;color:var(--txt);font-size:15px;margin-bottom:6px}
+
+  /* Bot workflow: one card per pipeline stage (last hour, from the journal) with each bot's heartbeat */
+  .flow-h{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;font-size:10.5px;letter-spacing:.08em;color:var(--muted);font-weight:700;margin-bottom:6px}
+  .flow-h .note{letter-spacing:0;font-weight:500}
+  .flow{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+  .st{border:1px solid var(--line);border-radius:var(--radius-sm);padding:7px 10px 8px;background:var(--panel2);min-width:0}
+  .st .n{display:flex;align-items:center;gap:6px;font:700 9.5px var(--mono);letter-spacing:.08em;color:var(--muted)}
+  .st .n i{width:7px;height:7px;border-radius:50%;background:#5b606b;flex:none}
+  .st .n i.ok{background:var(--green);box-shadow:0 0 8px rgba(46,230,166,.7)}
+  .st .n i.warn{background:var(--amber)}.st .n i.bad{background:var(--red)}
+  .st .v{font:800 16px/1.3 var(--mono);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .st .l{font:500 10px/1.45 var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .st .l b{color:var(--txt);font-weight:700}
+  /* Always 7 KPI cards and 7 stages: one row of 7; from 1180 px down two full rows of 4 + 3 (on 12 columns);
+     under 700 px two a row with the 7th full width. No card ever sits alone on a row. */
+  @media (700px <= width <= 1180px){.ktot,.flow{grid-template-columns:repeat(12,minmax(0,1fr))}
+    .ktot>*,.flow>*{grid-column:span 3}.ktot>:nth-child(n+5),.flow>:nth-child(n+5){grid-column:span 4}}
+  @media (width < 700px){.ktot,.flow{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .ktot>:nth-child(7),.flow>:nth-child(7){grid-column:1/-1}}
+
+  /* Live trades of every bot + the paper grid / DCA bots (right column; under the tiles on narrow screens) */
+  .lv-side .card h4{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .lv-side .card h4 a{color:var(--muted);text-decoration:none;letter-spacing:.04em}
+  .feed-l{list-style:none;margin:0;padding:0;overflow:auto;max-height:min(58vh,620px)}
+  .feed-l li{display:grid;grid-template-columns:52px 40px minmax(0,1fr) auto;gap:1px 8px;align-items:baseline;padding:6px 3px;
+             border-top:1px solid rgba(220,225,235,.06);font:11px var(--mono);cursor:pointer}
+  .feed-l li:first-child{border-top:0}
+  .feed-l li:hover{background:rgba(220,225,235,.04)}
+  .feed-l li.new{animation:rowin 3.5s ease-out}
+  .feed-l li.empty{display:block;cursor:default;color:var(--muted);font:12px var(--font);padding:14px 4px}
+  @keyframes rowin{0%,30%{background:rgba(46,230,166,.18)}100%{background:transparent}}
+  .feed-l .t{color:var(--muted);font-size:10px}
+  .feed-l .k{font-weight:800;font-size:10px}
+  .feed-l .s{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+  .feed-l .r{text-align:right;white-space:nowrap}
+  .feed-l .x{grid-column:2/-1;color:var(--muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .src{display:inline-block;font:700 8.5px var(--mono);letter-spacing:.06em;padding:0 5px;border-radius:4px;border:1px solid var(--line);
+       color:var(--muted);margin-right:5px;vertical-align:1px}
+  .src.grid{color:var(--cyan);border-color:rgba(79,227,255,.4)}.src.dca{color:var(--violet);border-color:rgba(177,140,255,.4)}
+  .pbs{display:flex;flex-direction:column;gap:8px}
+  .pbc{border:1px solid var(--line);border-radius:var(--radius-sm);padding:7px 9px;background:var(--panel2)}
+  .pbc .h{display:flex;gap:4px;align-items:baseline;font:700 11.5px var(--mono)}
+  .pbc .h em{margin-left:auto;font:700 9px var(--mono);font-style:normal;letter-spacing:.06em;color:var(--muted)}
+  .pbc .g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 8px;margin-top:6px}
+  .pbc .g span{display:block;color:var(--muted);font-size:9px;letter-spacing:.05em}
+  .pbc .g b{display:block;font:700 11px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* Narrower screens: trades + paper bots move ABOVE the tiles (side by side when there is room), never under them */
+  @media (max-width:1180px){.lv-main{grid-template-columns:1fr}
+    .lv-side{order:-1;position:static;max-height:none;overflow:visible;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));
+             align-items:start}.feed-l{max-height:300px}.pbs{max-height:300px;overflow:auto}}
 
   /* Expanded coin view */
   .ov{position:fixed;inset:0;z-index:50;background:rgba(5,5,6,.78);backdrop-filter:blur(6px);display:none;padding:14px}
@@ -79,7 +148,7 @@
   .toast{position:fixed;right:16px;bottom:56px;z-index:60;max-width:min(420px,calc(100vw - 32px));padding:10px 14px;border-radius:var(--radius-sm);
          background:var(--bg2);border:1px solid var(--line);box-shadow:var(--shadow);font-size:12px;display:none}
   .toast.show{display:block}.toast.ok{border-color:rgba(46,230,166,.5)}.toast.bad{border-color:rgba(255,93,125,.5)}
-  @media (max-width:640px){.tf{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:6px}.live{padding:10px}}
+  @media (max-width:640px){.live{padding:10px}}
   @media (max-width:900px){
     .ovb{grid-template-columns:1fr;grid-template-rows:auto 46vh auto auto;overflow:auto}
     .side{overflow:visible}.ovt{grid-template-columns:1fr;max-height:none}
@@ -95,6 +164,7 @@
   <span class="strip-right">
     <span class="seg" id="tz-seg" title="Time zone"><button data-tz="IST">IST</button><button data-tz="UTC">UTC</button></span>
     <span class="seg" id="ccy-seg" title="Currency"><button data-ccy="INR">₹ INR</button><button data-ccy="USD">$ USD</button></span>
+    <span class="seg" id="sz-seg" title="Tile size"><button data-sz="S">S</button><button data-sz="M">M</button><button data-sz="L">L</button></span>
     <span class="seg" id="iv-seg" title="Tile chart interval"><button data-iv="5m">5m</button><button data-iv="15m">15m</button><button data-iv="1h">1h</button></span>
     <span id="fx" class="muted"></span>
     <span id="fleet" class="gov">FLEET …</span>
@@ -102,6 +172,7 @@
   </span>
 </header>
 <main class="live">
+  <div id="entry-watch" class="ewatch" role="status" hidden></div>
   <section class="ktot" id="totals" aria-label="Fleet totals"></section>
   <section class="ctl" aria-label="Trading controls">
     <button class="btn primary" id="btn-manual">+ MANUAL TRADE</button>
@@ -111,7 +182,15 @@
     <span class="ctl-r"><span id="who" class="muted"></span> <button class="btn" id="btn-signin">SIGN IN</button></span>
   </section>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <section id="grid" aria-label="Coins the bot is trading"></section>
+  <section aria-label="Bot workflow"><div class="flow-h">BOT WORKFLOW · LAST HOUR <span class="note" id="flow-note"></span></div>
+    <div class="flow" id="flow"></div></section>
+  <div class="lv-main">
+    <section id="grid" aria-label="Coins the bot is trading"></section>
+    <aside class="lv-side" aria-label="Trades and paper bots">
+      <div class="card"><h4>LIVE TRADES · ALL BOTS <span class="muted" id="feed-n"></span></h4><ol class="feed-l" id="feed"></ol></div>
+      <div class="card"><h4>PAPER GRID / DCA BOTS <a href="/bots">MANAGE ›</a></h4><div class="pbs" id="pbots"></div></div>
+    </aside>
+  </div>
 </main>
 
 <div class="ov" id="ov" role="dialog" aria-modal="true" aria-labelledby="ov-sym">
@@ -190,5 +269,6 @@
 <script src="/assets/lightweight-charts.standalone.production.js"></script>
 <script src="/live.js"></script>
 <script src="/live-admin.js"></script>
+<script src="/cmdbar.js"></script>
 </body>
 </html>

@@ -60,7 +60,7 @@ def test_build_live_marks_totals_and_status(tmp_path):
     assert x["status"] == "IN POSITION" and abs(x["invested"] - (cost + 0.4603)) < 1e-9
     assert abs(x["upnl"] - ((0.95 * 500.3 - cost) - 0.4603 - 0.95 * 500.3 * EXIT_FEE)) < 1e-9
     assert abs(x["change_24h"] - (1 / 0.99 - 1)) < 1e-12
-    assert by["BNBUSDT"]["status"].startswith("BLOCKED: MAX_POSITIONS") and "position" not in by["BNBUSDT"]
+    assert by["BNBUSDT"]["status"].startswith("FULL: MAX_POSITIONS") and "position" not in by["BNBUSDT"]
     assert d["coins"][0]["symbol"] == "XRPUSDT"                                 # held coins first
     assert d["totals"]["in_position"] == 1 and d["totals"]["coins"] == 2
 
@@ -85,3 +85,38 @@ def test_price_cache_batches_and_survives_errors():
     assert len(calls) == 1 and "symbols=" in calls[0]                            # one batched call, then cached
     bad = PriceCache(fetch=lambda p: (_ for _ in ()).throw(OSError("x")))
     assert bad.prices(["AUSDT"]) == {} and bad.error == "OSError"
+
+
+def test_new_account_position_ignores_buys_of_the_previous_account(tmp_path):
+    """6 Dec: the paper account was reset and its open CRCLB position removed with no SELL fill; the new $5 CRCLB
+    position read INVESTED Rs 25,812 because the old $272 buy was added to it."""
+    _dbs(tmp_path)
+    ex = sqlite3.connect(tmp_path / "orchestrator_execution.db")
+    ex.execute("INSERT INTO positions VALUES('CRCLBUSDT','BUY',0.1129,45.17,44.6,46.3,'s',2000,2000,'PAPER')")
+    ex.commit(); ex.close()
+    j = sqlite3.connect(tmp_path / "trading_journal.db")
+    j.executemany("INSERT INTO fills VALUES(?,?,?,?,?,?,?,?,0,NULL)", [
+        (900, "old", "o", "CRCLBUSDT", "BUY", 44.44, 6.1195, 0.2), (2000, "new", "o", "CRCLBUSDT", "BUY", 45.17, 0.1129, 0.004)])
+    j.commit(); j.close()
+    p = coin_book(tmp_path, "CRCLBUSDT", since=1500)["position"]
+    assert abs(p["quantity"] - 0.1129) < 1e-9 and p["entry"] == 45.17 and p["opened_at"] == 2000 and p["fills"] == 1
+    assert p["previous_account"] is False
+    legacy = coin_book(tmp_path, "XRPUSDT", since=1500)["position"]     # opened before the reset: keeps its own buys
+    assert abs(legacy["quantity"] - 500.3) < 1e-9 and legacy["previous_account"] is True
+
+
+def test_paper_repair_never_adds_buys_of_the_previous_account(tmp_path):
+    from cryptoscope.execution.paper_repair import repair_paper_positions
+    _dbs(tmp_path)
+    ex = sqlite3.connect(tmp_path / "orchestrator_execution.db")
+    ex.execute("CREATE TABLE position_details(symbol TEXT PRIMARY KEY, payload TEXT)")
+    ex.execute("INSERT INTO positions VALUES('CRCLBUSDT','BUY',0.1129,45.17,44.6,46.3,'s',2000,2000,'PAPER')")
+    ex.commit(); ex.close()
+    j = sqlite3.connect(tmp_path / "trading_journal.db")
+    j.executemany("INSERT INTO fills VALUES(?,?,?,?,?,?,?,?,0,NULL)", [
+        (900, "old", "o", "CRCLBUSDT", "BUY", 44.44, 6.1195, 0.2), (2000, "new", "o", "CRCLBUSDT", "BUY", 45.17, 0.1129, 0.004)])
+    j.commit(); j.close()
+    fixed = repair_paper_positions(tmp_path / "orchestrator_execution.db", tmp_path / "trading_journal.db", account_since=1500)
+    assert [f["symbol"] for f in fixed] == ["XRPUSDT"]                    # the old split-row repair still works
+    ex = sqlite3.connect(tmp_path / "orchestrator_execution.db")
+    assert ex.execute("SELECT quantity FROM positions WHERE symbol='CRCLBUSDT'").fetchone()[0] == 0.1129

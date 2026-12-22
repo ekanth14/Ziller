@@ -6,7 +6,7 @@ if (!$('pf-run')) return;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const pct = (v, d = 1) => v == null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(d)}%`;
 const cls = v => v == null ? '' : v >= 0 ? 'up' : 'dn';
-const COLORS = {equal: '#22e39b', inverse_vol: '#4aa8ff', trend: '#ffb547', hold_mix: '#a98bff', btc_only: '#8b919e'};
+const COLORS = {equal: '#22e39b', inverse_vol: '#4aa8ff', hrp: '#3fd0d4', erc: '#ff6b8a', vol_target: '#e8d44d', trend: '#ffb547', hold_mix: '#a98bff', btc_only: '#8b919e'};
 let chart = null, series = [];
 
 function draw(d) {

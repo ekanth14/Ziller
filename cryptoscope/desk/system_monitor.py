@@ -38,13 +38,49 @@ DISK_WAIT = 2.0   # longest a request waits for a refresh before using the cache
 DRIVE_FIXED = 3   # GetDriveTypeW: local hard disk / SSD
 
 
+def _unique_volumes(drives: List[str], is_subst: Callable[[str], bool],
+                    serial_of: Callable[[str], Optional[int]]) -> List[str]:
+    """One drive letter per physical volume. A `subst` letter (e.g. Y: -> C:\\...\\Android\\Sdk, made by Android
+    Studio) reports its host volume's size, so it showed C: twice; a second letter with the same volume serial
+    number is the same disk too. Drives whose serial cannot be read are kept."""
+    seen, out = set(), []
+    for d in drives:
+        if is_subst(d):
+            continue
+        serial = serial_of(d)
+        if serial is not None:
+            if serial in seen:
+                continue
+            seen.add(serial)
+        out.append(d)
+    return out
+
+
+def _win_is_subst(drive: str) -> bool:
+    import ctypes
+    buf = ctypes.create_unicode_buffer(1024)
+    if not ctypes.windll.kernel32.QueryDosDeviceW(drive.rstrip("\\"), buf, 1024):
+        return False
+    return buf.value.startswith("\\??\\")          # subst targets are DOS paths; real volumes are \Device\...
+
+
+def _win_serial(drive: str) -> Optional[int]:
+    import ctypes
+    serial = ctypes.c_uint32(0)
+    ok = ctypes.windll.kernel32.GetVolumeInformationW(ctypes.c_wchar_p(drive), None, 0, ctypes.byref(serial),
+                                                      None, None, None, 0)
+    return int(serial.value) if ok else None
+
+
 def _fixed_mounts() -> List[tuple]:
-    """(mount, filesystem) for local fixed disks, without querying removable, CD-ROM or network volumes."""
+    """(mount, filesystem) for local fixed disks, one per volume, without querying removable, CD-ROM or network
+    volumes (only fixed drives get the volume-serial lookup)."""
     if os.name == "nt":
         import ctypes
         drives = os.listdrives() if hasattr(os, "listdrives") else [f"{c}:\\" for c in "CDEFGHIJKLMNOPQRSTUVWXYZ"]
         get_type = ctypes.windll.kernel32.GetDriveTypeW
-        return [(d, "") for d in drives if get_type(d) == DRIVE_FIXED]
+        fixed = [d for d in drives if get_type(d) == DRIVE_FIXED]
+        return [(d, "") for d in _unique_volumes(fixed, _win_is_subst, _win_serial)]
     return [(p.mountpoint, p.fstype) for p in psutil.disk_partitions(all=False) if p.fstype]
 
 

@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from cryptoscope.orchestrator.base_bot import BaseBot
 from cryptoscope.orchestrator.event_bus import EventBus
@@ -37,8 +37,10 @@ class DataBot(BaseBot):
         self.interval = interval
         # 250 closed bars (~2.6 days of 15m): enough for 200-bar Lab strategies, 24h returns and VPIN history.
         self.history_bars = 250
-                # symbol -> last emitted MarketUpdate
+        # symbol -> last emitted MarketUpdate
         self.latest_updates: Dict[str, MarketUpdate] = {}
+        # Held coins outside the coin list: watched only so their exits fire (engine.watch_held_positions).
+        self.exit_only: Set[str] = set()
 
     async def on_event(self, event: BaseEvent) -> None:
         """DataBot produces market updates; no inbound trade events to consume."""
@@ -124,5 +126,6 @@ class DataBot(BaseBot):
     def get_health_details(self) -> Dict[str, Any]:
         return {
             "symbols": self.symbols,
+            "exit_only": sorted(self.exit_only),
             "latest_prices": {s: u.price for s, u in self.latest_updates.items()}
         }

@@ -20,10 +20,10 @@ DEFAULT_DEBATE_MODEL = "qwen3:8b"   # ~10 tok/s on this CPU (the old 12B gave ~1
 def pick_debate_model(requested, installed_chat):
     """Choose the debate model from what Ollama actually has installed.
 
-    1. the requested model (OLLAMA_DEBATE_MODEL or OLLAMA_MODEL) if it is installed;
-    2. otherwise an installed model of the same base name (gemma4:12b -> gemma4-quant:12b);
+    1. the requested model (OLLAMA_DEBATE_MODEL or OLLAMA_MODEL, default qwen3:8b) if it is installed;
+    2. otherwise an installed model of the same base name (qwen3:14b -> qwen3:8b);
     3. otherwise the first installed 'quant' chat model, then any installed chat model;
-    4. the requested name (or gemma4:12b) when nothing is installed, so the call fails closed.
+    4. the requested name when nothing is installed, so the call fails closed.
 
     .env asked for gemma4:12b, which is not installed here: every debate got HTTP 404 and every
     trade was vetoed. Using an installed model instead is safe because the debate still fails
@@ -45,16 +45,22 @@ def pick_debate_model(requested, installed_chat):
 
 
 def resolve_debate_model():
-    """OLLAMA_DEBATE_MODEL > OLLAMA_MODEL > installed gemma chat model, always checked against Ollama."""
+    """OLLAMA_DEBATE_MODEL > OLLAMA_MODEL > qwen3:8b, always checked against Ollama. Retired names (gemma4*,
+    laya-*) mean qwen3:8b: .env still says OLLAMA_MODEL=gemma4:12b, and with Ollama down START ALL reported
+    "Fleet debate model (gemma4:12b)" for a model this machine does not have."""
     global _RESOLVED_MODEL
     import os, json, logging, urllib.request
-    requested = (os.environ.get("OLLAMA_DEBATE_MODEL") or os.environ.get("OLLAMA_MODEL") or "").strip()
+    from cryptoscope.providers.ollama_model import configured_chat_model
+    requested = configured_chat_model(configured_chat_model(DEFAULT_DEBATE_MODEL), env="OLLAMA_DEBATE_MODEL")
     if _RESOLVED_MODEL and _RESOLVED_MODEL[0] == requested:
         return _RESOLVED_MODEL[1]
     host = (os.environ.get("OLLAMA_HOST") or "http://127.0.0.1:11434").strip().rstrip("/")
     if not host.startswith(("http://", "https://")):
         host = "http://" + host
     try:
+        from cryptoscope.netprobe import local_down
+        if local_down(host):
+            raise ConnectionRefusedError(host)
         with urllib.request.urlopen(host + "/api/tags", timeout=3) as resp:
             tags = json.loads(resp.read()).get("models", [])
     except Exception:
@@ -97,7 +103,9 @@ class DeliberationConsensusEngine:
         log = logging.getLogger("cryptoscope.agents.consensus")
         t0 = time.perf_counter()
 
-        model_name = model or resolve_debate_model()
+        # Cloud providers first when a key is set (cryptoscope/llm/router.py), local Ollama after; an explicit
+        # `model` means that local model only. The local model is resolved only if the route reaches it.
+        local = {"model": model}
         deadline = timeout_sec or float(os.environ.get("DEBATE_TIMEOUT_SEC", "35.0"))
         host = (os.environ.get("OLLAMA_HOST") or "http://127.0.0.1:11434").strip().rstrip("/")
         if not host.startswith(("http://", "https://")):
@@ -125,8 +133,15 @@ class DeliberationConsensusEngine:
             f"JSON OUTPUT:"
         )
 
+        def ask_local(remaining):
+            local["model"] = local["model"] or resolve_debate_model()
+            body = post_json_deadline(f'{host}/api/generate', dict(payload, model=local["model"]), remaining)
+            if body.get('done') is not True or body.get('done_reason') != 'stop':
+                raise ValueError('Model generation incomplete')
+            return {"text": body.get("response", ""), "model": local["model"]}
+
         payload = {
-            "model": model_name,
+            "model": model,
             "prompt": f"{system_prompt}\n\n{user_prompt}",
             "think": False,
             "format": "json",
@@ -138,15 +153,17 @@ class DeliberationConsensusEngine:
             }
         }
 
+        from cryptoscope.llm import extract_json, get_router
+        model_name = model or "router"
         try:
             # The caller's deadline is authoritative. A hidden 35 s cap made every CPU debate (70-100 s) time out.
-            raw_json=post_json_deadline(f'{host}/api/generate',payload,deadline)
-            if raw_json.get('done') is not True or raw_json.get('done_reason')!='stop':
-                raise ValueError('Model generation incomplete')
+            answer = get_router().complete("debate", system_prompt, user_prompt, deadline_sec=deadline,
+                                           max_tokens=120, ollama=ask_local, route=["ollama"] if model else None)
+            model_name = (answer["model"] if answer["provider"] == "ollama"
+                          else f"{answer['provider']}:{answer['model']}")
 
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            response_text = raw_json.get("response", "")
-            parsed = json.loads(response_text)
+            parsed = extract_json(answer["text"]) if answer["provider"] != "ollama" else json.loads(answer["text"])
 
             required_keys = ["bull_thesis", "bear_thesis", "risk_verdict", "conviction", "consensus_action", "reason"]
             if not all(k in parsed for k in required_keys):
@@ -183,7 +200,11 @@ class DeliberationConsensusEngine:
 
         except Exception as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            log.warning("Debate inference failed (%s). Failing closed to STAND_ASIDE.", type(exc).__name__)
+            if model_name == "router":
+                model_name = local["model"] or model_name
+            # RouterError text lists each provider's outcome (status codes / budget skips only, never a key)
+            log.warning("Debate inference failed (%s: %s). Failing closed to STAND_ASIDE.",
+                        type(exc).__name__, str(exc)[:300] if type(exc).__name__ == "RouterError" else "")
             return {
                 "symbol": symbol,
                 "action": "STAND_ASIDE",

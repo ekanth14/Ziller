@@ -67,7 +67,7 @@ def test_sender_config_presence_only(tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     env = tmp_path / ".env"
     env.write_text("TELEGRAM_BOT_TOKEN=abc:def\nTELEGRAM_OWNER_CHAT_ID=12345\n", encoding="utf-8")
-    assert notify.configured(env) == {"token_set": True, "owner_chat_set": True, "configured": True}
+    assert notify.configured(env) == {"token_set": True, "owner_chat_set": True, "configured": True, "ntfy_set": False}
     env.write_text("TELEGRAM_BOT_TOKEN=\n", encoding="utf-8")
     assert notify.configured(env)["configured"] is False
 

@@ -46,10 +46,20 @@ def score_signals(runtime_dir: Path, horizon: int = 16, klines: Optional[Callabl
                                                             "coins": set()})
     base_cache = {}
     skipped = 0
-    for sym, sigs in by_sym.items():
+
+    def _fetch(sym):
         try:
-            bars = klines(sym)
+            return klines(sym)
         except Exception:
+            return None
+    # one Binance request per coin; ~47 coins in sequence took 8-9 s, in parallel about 1 s (weight 2 each,
+    # far under Binance's 6,000 / min)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        fetched = dict(zip(by_sym, pool.map(_fetch, list(by_sym))))
+    for sym, sigs in by_sym.items():
+        bars = fetched.get(sym)
+        if bars is None:
             skipped += len(sigs)
             continue
         idx = {int(b["open_time"] // BAR): i for i, b in enumerate(bars)}

@@ -497,7 +497,7 @@ def test_specs(specs: Dict[str, Dict[str, Any]], markets: Dict[str, Any], n_tria
         for sid, spec in specs.items():
             try:
                 pos[sid] = positions(spec, c)
-                m = backtest(c, pos[sid], fee_bps, bpy)
+                m = backtest(c, pos[sid], fee_bps, bpy, detail=False)
                 res[sid]["markets"][sym] = {"total_return": m["total_return"], "sharpe": m["sharpe"],
                                             "trades": m["trades"], "max_drawdown": m["max_drawdown"]}
             except Exception as exc:

@@ -7,7 +7,7 @@ import math
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from cryptoscope.orchestrator.base_bot import BaseBot
 from cryptoscope.orchestrator.event_bus import EventBus
@@ -63,14 +63,23 @@ class RiskBot(BaseBot):
         lessons: Any = None,                   # cryptoscope.learning.guard.LessonGuard (veto / shrink only)
         account_since: Optional[float] = None,  # start of the current paper account (execution/paper_capital.py)
         controllers: Any = None,               # cryptoscope.execution.controllers.Controllers (veto / shrink only)
+        fund_gate: Any = None,                 # cryptoscope.execution.fund_profile.FundGate (veto / shrink only)
     ):
         super().__init__(name, bus)
         self.lessons = lessons
+        # TESTNET only (set by the engine): an ACTIVE lesson halves the size (lessons.CAUTION_SIZE) instead of vetoing,
+        # so the fleet still trades with test money and the lessons can be checked against real fills. PAPER and LIVE
+        # keep the veto. It never enlarges a trade and never lifts any other gate.
+        self.lessons_shrink_only = False
         # Positions opened before the current paper account started belong to the previous account: the execution
         # layer still manages them to their exit, but their P&L, slots and stop-outs never touch this account.
         self.account_since = account_since
         self.previous_account_symbols: Set[str] = set()
         self.controllers = controllers
+        # Fund-size profile (execution/fund_profile.py): positions, order size, liquidity and cost fitted to the NAV.
+        self.fund_gate = fund_gate
+        self.fund_test_mode = False            # paper test mode keeps its own position count and 1/N sizing
+        self.fund_coins: Optional[List[str]] = None
         self.position_strategy: Dict[str, str] = {}      # open symbol -> strategy that opened it
         self._approved_strategy: Dict[str, str] = {}
         self._approved_stop: Dict[str, float] = {}
@@ -104,6 +113,8 @@ class RiskBot(BaseBot):
         self.max_entries_per_day = max(0, max_entries_per_day)
         # Veto-only market filters (BTC trend gate, funding crowding). None in tests/replays: offline.
         self.market_filters: Dict[str, Any] = dict(market_filters or {})
+        # TESTNET only (engine): ExecutionBot.testnet_gap_reason, a veto when the testnet price does not fit the trade
+        self.venue_gap: Optional[Callable[[TradeIntent], Optional[str]]] = None
 
         # State tracking
         self.daily_entries: int = 0
@@ -239,6 +250,12 @@ class RiskBot(BaseBot):
             veto_reasons.append(f"STOP_TOO_TIGHT: Stop distance ({stop_dist*100:.2f}%) below minimum {self.min_stop_fraction*100:.2f}%.")
 
         return len(veto_reasons) == 0, veto_reasons
+
+    async def venue_gap_reason(self, intent) -> Optional[str]:
+        """Network call, so it runs in a thread. Applies to operator orders too: they would trip the same halt."""
+        if self.venue_gap is None or intent.direction != "BUY":
+            return None
+        return await asyncio.to_thread(self.venue_gap, intent)
 
     def _market_filter_reasons(self, intent) -> List[str]:
         """Vetoes from market-wide filters for a NEW long. Any filter error means no opinion."""
@@ -400,6 +417,11 @@ class RiskBot(BaseBot):
         if meta_veto:
             veto_reasons.append(meta_veto)
 
+        # Gate 1v: the exchange this fleet trades on must price the coin like the market the signal came from
+        gap = await self.venue_gap_reason(intent)
+        if gap:
+            veto_reasons.insert(0, gap)      # first: the Live page shows it instead of the debate it skipped
+
         # Gate 1a: daily entry cap (re-checked here: fills may have landed during the debate)
         cap = self._entry_cap_reason(intent)
         if cap:
@@ -420,10 +442,15 @@ class RiskBot(BaseBot):
             except Exception as exc:
                 lv = {"veto": False, "size_mult": 1.0, "matched": []}
                 logger.warning("[%s] lesson check failed (%s); no lesson applied", self.name, type(exc).__name__)
-            if lv["veto"]:
-                veto_reasons.append("LESSON: " + "; ".join(m for m in lv["matched"] if m.startswith("ACTIVE"))[:300])
             lesson_mult = min(1.0, max(0.0, float(lv.get("size_mult", 1.0))))
-            if lesson_mult < 1.0 and not lv["veto"]:
+            if lv["veto"] and self.lessons_shrink_only:
+                from cryptoscope.learning.lessons import CAUTION_SIZE
+                lesson_mult = min(lesson_mult if lesson_mult > 0 else 1.0, CAUTION_SIZE)
+                logger.info("[%s] %s TESTNET: lesson would veto; size x%.2f instead (%s)", self.name, intent.symbol,
+                            lesson_mult, "; ".join(m for m in lv["matched"] if m.startswith("ACTIVE"))[:300])
+            elif lv["veto"]:
+                veto_reasons.append("LESSON: " + "; ".join(m for m in lv["matched"] if m.startswith("ACTIVE"))[:300])
+            elif lesson_mult < 1.0:
                 logger.info("[%s] %s size x%.2f (lessons: %s)", self.name, intent.symbol, lesson_mult, "; ".join(lv["matched"])[:300])
 
         # Gate 2: Daily Loss Limit
@@ -522,6 +549,7 @@ class RiskBot(BaseBot):
         # after fees show a statistically positive expectancy may grow up to edge_max_order_pct of NAV per order;
         # a losing one is cut back. Unproven strategies keep size_mult 1.0 and the normal caps below.
         order_cap_pct, coin_cap_usd = self.max_order_pct, max_coin_usd
+        edge_cut = 1.0
         if self.controllers is not None and not manual_usd:
             try:
                 edge = float(self.controllers.get(str(intent.strategy_id or "unknown")).get("size_mult", 1.0))
@@ -532,9 +560,37 @@ class RiskBot(BaseBot):
                 order_cap_pct = min(self.edge_max_order_pct, self.max_order_pct * edge)
                 coin_cap_usd = max(max_coin_usd, self.current_nav * order_cap_pct)
                 logger.info("[%s] %s edge size x%.2f (cap %.0f%% of NAV)", self.name, intent.strategy_id, edge, order_cap_pct * 100)
-            approved_usd *= edge
             if edge > 1.0:
+                approved_usd *= edge
                 approved_qty = approved_usd / entry      # the final caps below bound it
+            # A cut-back (edge < 1) is applied with the other risk multipliers AFTER every cap, where the
+            # exchange-minimum floor sees it: on 6 Dec a pinned x0.25 strategy turned the 43 USDT testnet account's
+            # $11 orders into $2.75 and every entry was vetoed BELOW_MIN_ORDER. Applied late it is still shrink-only
+            # (mult x min(size, cap) <= min(mult x size, cap)).
+            edge_cut = edge if edge < 1.0 else 1.0
+
+        # Fund-size profile: the same trade is fitted to how much money the fleet trades (fewer, larger positions for a
+        # small account; liquidity caps, lower risk per trade and no trades whose target is too close to their costs
+        # for a large one). Veto / shrink only; the operator's limits below still apply.
+        if self.fund_gate is not None and not manual_usd:
+            try:
+                scale_out = True
+                if self.controllers is not None:
+                    scale_out = bool(self.controllers.get(str(intent.strategy_id or "unknown")).get("scale_out", False))
+                f_why, f_cap, f_notes = self.fund_gate.check(
+                    self.current_nav, intent.symbol, entry, intent.take_profit, approved_usd,
+                    sum(1 for s in self.open_positions if s != intent.symbol), stop_distance_pct,
+                    self.fixed_risk_fraction, self.fund_test_mode, scale_out, self.fund_coins)
+            except Exception as exc:                          # never let the profile itself block trading
+                logger.warning("[%s] fund profile check failed: %s", self.name, exc)
+                f_why, f_cap, f_notes = None, approved_usd, []
+            if f_why:
+                veto_reasons.append(f_why)
+            elif f_cap < approved_usd:
+                logger.info("[%s] %s fund profile: $%.2f -> $%.2f (%s)", self.name, intent.symbol, approved_usd, f_cap,
+                            "; ".join(f_notes) or "order share")
+                approved_usd = f_cap
+                approved_qty = min(approved_qty, approved_usd / entry)
 
         # Enforce advertised notional limits in fixed-fractional mode too.
         # Round down so precision handling never increases approved exposure.
@@ -560,7 +616,9 @@ class RiskBot(BaseBot):
         meme = meme_size_mult(intent.symbol)          # meme coins: half size (ZILLERS_MEME_SIZE_MULT)
         if meme < 1.0:
             scale = {**scale, "reasons": list(scale.get("reasons", [])) + [f"meme coin x{meme:g}"]}
-        mult = min(1.0, max(0.0, float(scale["multiplier"]))) * lesson_mult * meme
+        if edge_cut < 1.0:
+            scale = {**scale, "reasons": list(scale.get("reasons", [])) + [f"{intent.strategy_id} size x{edge_cut:g}"]}
+        mult = min(1.0, max(0.0, float(scale["multiplier"]))) * lesson_mult * meme * edge_cut
         if mult < 1.0:
             pre_scale_usd = approved_usd
             approved_usd *= mult

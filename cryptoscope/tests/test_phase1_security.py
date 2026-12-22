@@ -75,12 +75,15 @@ def test_kill_between_order_event_and_submission_prevents_order(tmp_path):
         bus = EventBus()
         bot = ExecutionBot(bus, mode='TESTNET', db_path=str(tmp_path / 'execution.db'))
         bot.binance_client.create_order = Mock(side_effect=AssertionError('No exchange request allowed'))
+        bot.binance_client.get_quote = Mock(return_value=dict(last=100., bid=100., ask=100.))
         intent = TradeIntent(symbol='BTCUSDT', direction='BUY', entry_price=100, stop_loss=95, take_profit=110)
         bot.cached_intents[intent.intent_id] = intent
+        halted = []
         async def halt(_event):
-            GovernorState().halt('kill during event propagation')
+            halted.append(GovernorState().halt('kill during event propagation'))
         bus.subscribe(OrderRequest, halt)
         await bot._execute_approved_trade(RiskDecision(intent_id=intent.intent_id, symbol='BTCUSDT', decision='APPROVED', approved_quantity=1))
+        assert halted                                     # the order event was reached, so the halt is what stopped it
         bot.binance_client.create_order.assert_not_called()
         assert bot.active_positions == {}
     asyncio.run(run())

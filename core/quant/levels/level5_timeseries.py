@@ -267,6 +267,12 @@ def forecast_garch11_next(
 def estimate_garch11_parameters(returns: Sequence[float]) -> dict[str, float]:
     """Fit GARCH(1,1) model parameters (omega, alpha, beta) to returns via Maximum Likelihood.
 
+    The Gaussian likelihood scores each return r_t against sigma2_t built from returns up to t-1 only
+    (sigma2_t = omega + alpha * r_{t-1}^2 + beta * sigma2_{t-1}, started at the sample variance).
+    The fit runs on returns divided by their sample sd so all three parameters are of order one, and
+    over an unconstrained reparameterisation that always satisfies omega > 0, alpha, beta >= 0 and
+    alpha + beta < 0.999 (stationary).
+
     Returns dictionary with:
     - omega: baseline constant variance
     - alpha: ARCH innovation coefficient
@@ -291,44 +297,43 @@ def estimate_garch11_parameters(returns: Sequence[float]) -> dict[str, float]:
         sample_var = 1e-6
 
     from scipy.optimize import minimize
+    from scipy.signal import lfilter
 
-    # Parameterization: [log_omega, logit_alpha, logit_beta] or direct bounds
+    z2 = ret_arr ** 2 / sample_var          # squared standardised returns (sample variance 1)
+    max_pers = 0.999
+
+    def unpack(params: np.ndarray) -> tuple[float, float, float]:
+        log_omega, pers_logit, share_logit = params
+        pers = max_pers / (1.0 + math.exp(-pers_logit))
+        share = 1.0 / (1.0 + math.exp(-share_logit))
+        return math.exp(log_omega), pers * share, pers * (1.0 - share)
+
     def neg_log_likelihood(params: np.ndarray) -> float:
-        omega, alpha, beta = params
-        if omega <= 1e-8 or alpha < 0.0 or beta < 0.0 or (alpha + beta) >= 0.999:
-            return 1e10
+        omega, alpha, beta = unpack(params)
+        sigma2 = np.empty(n)
+        sigma2[0] = 1.0
+        # sigma2[t] = omega + alpha * z2[t-1] + beta * sigma2[t-1]: uses returns before t only
+        sigma2[1:] = lfilter([1.0], [1.0, -beta], omega + alpha * z2[:-1], zi=[beta * sigma2[0]])[0]
+        sigma2 = np.maximum(sigma2, 1e-12)
+        return float(0.5 * np.sum(np.log(sigma2) + z2 / sigma2))
 
-        sigma2 = sample_var
-        ll = 0.0
-        for r in ret_arr:
-            sigma2 = omega + alpha * (r ** 2) + beta * sigma2
-            if sigma2 <= 1e-12:
-                sigma2 = 1e-12
-            ll += 0.5 * (math.log(sigma2) + (r ** 2) / sigma2)
-        return ll
+    def logit(x: float) -> float:
+        return math.log(x / (1.0 - x))
 
-    init_alpha = 0.10
-    init_beta = 0.80
-    init_omega = sample_var * (1.0 - init_alpha - init_beta)
-    init_params = np.array([init_omega, init_alpha, init_beta])
-
-    bounds = [(1e-8, sample_var * 2.0), (0.01, 0.40), (0.40, 0.95)]
-    res = minimize(
-        neg_log_likelihood,
-        init_params,
-        method="L-BFGS-B",
-        bounds=bounds,
-    )
-
-    if res.success:
-        om, al, be = res.x
-    else:
-        om, al, be = init_omega, init_alpha, init_beta
+    init_alpha, init_beta = 0.10, 0.80
+    init_pers = init_alpha + init_beta
+    init_params = np.array([
+        math.log(1.0 - init_pers),                      # omega that matches the sample variance
+        logit(init_pers / max_pers),
+        logit(init_alpha / init_pers),
+    ])
+    res = minimize(neg_log_likelihood, init_params, method="L-BFGS-B",
+                   bounds=[(-25.0, 5.0), (-12.0, 12.0), (-12.0, 12.0)])
+    best = res.x if np.all(np.isfinite(res.x)) and res.fun <= neg_log_likelihood(init_params) else init_params
+    om_z, al, be = unpack(best)
+    om = om_z * sample_var                              # back to the scale of the raw returns
 
     pers = al + be
-    if pers >= 1.0:
-        pers = 0.99
-        be = pers - al
     long_run_var = om / max(1e-6, (1.0 - pers))
 
     return {

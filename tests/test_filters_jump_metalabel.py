@@ -102,7 +102,7 @@ def test_meta_label_learns_a_planted_rule():
 
 def test_jump_regime_lab_candidate_registered():
     from cryptoscope.desk.strategy_lab import STRATEGIES
-    assert "jump_regime" in STRATEGIES and len(STRATEGIES) == 71
+    assert "jump_regime" in STRATEGIES and len(STRATEGIES) == 91   # +10 quant-guide, +8 research, +2 SMC liquidity strategies
     close = _regime_prices()
     c = [{"open": x, "high": x, "low": x, "close": x, "volume": 1, "open_time": i * 86400} for i, x in enumerate(close)]
     pos = STRATEGIES["jump_regime"][2](c)

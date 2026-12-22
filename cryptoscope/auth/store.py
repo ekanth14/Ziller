@@ -82,6 +82,17 @@ class AuthStore:
                         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                     )
                 """)
+                # Sign-in history for the P&L page's daily log: timestamp, event type, user. No tokens are stored.
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS auth_events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        ts REAL NOT NULL,
+                        event TEXT NOT NULL,
+                        user_id INTEGER NOT NULL,
+                        session_id INTEGER
+                    )
+                """)
+                conn.execute("CREATE INDEX IF NOT EXISTS auth_events_ts ON auth_events(ts)")
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS user_settings (
                         user_id INTEGER PRIMARY KEY,
@@ -106,6 +117,16 @@ class AuthStore:
             finally:
                 conn.close()
 
+    @staticmethod
+    def _log_event(conn: sqlite3.Connection, event: str, user_id: int, session_id: Optional[int] = None,
+                   ts: Optional[float] = None):
+        """Append one sign-in history row (login / logout / revoked). Never blocks the auth action it records."""
+        try:
+            conn.execute("INSERT INTO auth_events (ts, event, user_id, session_id) VALUES (?, ?, ?, ?)",
+                         (time.time() if ts is None else ts, event, user_id, session_id))
+        except sqlite3.Error:
+            pass
+
     def record_login(self, user_id: int):
         """Record timestamp of successful authentication."""
         now = time.time()
@@ -113,6 +134,7 @@ class AuthStore:
             conn = self._get_connection()
             try:
                 conn.execute("UPDATE users SET last_login = ?, updated_at = ? WHERE id = ?", (now, now, user_id))
+                self._log_event(conn, "login", user_id, ts=now)
                 conn.commit()
             finally:
                 conn.close()
@@ -280,7 +302,10 @@ class AuthStore:
         with self._lock:
             conn = self._get_connection()
             try:
+                row = conn.execute("SELECT id, user_id FROM sessions WHERE token_hash = ?", (thash,)).fetchone()
                 conn.execute("DELETE FROM sessions WHERE token_hash = ?", (thash,))
+                if row:
+                    self._log_event(conn, "logout", row["user_id"], row["id"])
                 conn.commit()
             finally:
                 conn.close()
@@ -321,6 +346,8 @@ class AuthStore:
                     WHERE id = ?
                 """, (phash, now, user_id))
                 # Invalidate existing sessions on password change
+                for row in conn.execute("SELECT id FROM sessions WHERE user_id = ?", (user_id,)).fetchall():
+                    self._log_event(conn, "revoked", user_id, row["id"])
                 conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
                 conn.commit()
             finally:
@@ -364,6 +391,8 @@ class AuthStore:
                 phash = hash_password(new_password)
                 cur.execute("UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?", (phash, now, user_id))
                 cur.execute("UPDATE password_resets SET used = 1 WHERE id = ?", (reset_id,))
+                for row in cur.execute("SELECT id FROM sessions WHERE user_id = ?", (user_id,)).fetchall():
+                    self._log_event(conn, "revoked", user_id, row["id"])
                 cur.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
                 conn.commit()
                 return True
@@ -424,5 +453,38 @@ class AuthStore:
                     ON CONFLICT(user_id) DO UPDATE SET display_currency = excluded.display_currency, theme = excluded.theme, updated_at = excluded.updated_at
                 """, (user_id, curr, theme, now))
                 conn.commit()
+            finally:
+                conn.close()
+
+    def sign_in_history(self, since: float = 0.0, role: Optional[str] = "admin") -> List[Dict[str, Any]]:
+        """Sign-in events since `since` for users of `role` (None = everyone), oldest first:
+        {"ts", "event": login | logout | revoked | expired, "user_id", "derived"}.
+
+        Logins and logouts are recorded in auth_events from the moment that table exists. Sessions from before that
+        are read from the sessions table (login = created_at), and a session whose idle lifetime ran out without
+        a logout counts as "expired" at its expiry time. Expired session rows are never deleted, so this is exact."""
+        now = time.time()
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                role_sql, args = ("AND u.role = ?", [role]) if role else ("", [])
+                events = [dict(r) | {"derived": False} for r in conn.execute(
+                    f"SELECT e.ts, e.event, e.user_id, e.session_id FROM auth_events e JOIN users u ON u.id = e.user_id "
+                    f"WHERE e.ts >= ? {role_sql}", [since, *args])]
+                logged_sessions = {e["session_id"] for e in events if e["session_id"] is not None}
+                first_logged = conn.execute("SELECT min(ts) FROM auth_events WHERE event = 'login'").fetchone()[0]
+                for r in conn.execute(f"SELECT s.id, s.user_id, s.created_at, s.expires_at FROM sessions s "
+                                      f"JOIN users u ON u.id = s.user_id WHERE s.expires_at >= ? {role_sql}",
+                                      [since, *args]):
+                    # Sessions created before login events were recorded; later ones already have a "login" row.
+                    if (first_logged is None or r["created_at"] < first_logged - 1) and r["created_at"] >= since:
+                        events.append({"ts": r["created_at"], "event": "login", "user_id": r["user_id"],
+                                       "session_id": r["id"], "derived": True})
+                    if r["expires_at"] <= now and r["id"] not in logged_sessions:
+                        events.append({"ts": r["expires_at"], "event": "expired", "user_id": r["user_id"],
+                                       "session_id": r["id"], "derived": True})
+                return sorted(events, key=lambda e: e["ts"])
+            except sqlite3.Error:
+                return []
             finally:
                 conn.close()

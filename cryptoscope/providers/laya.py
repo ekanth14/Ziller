@@ -28,7 +28,8 @@ class LayaProvider:
         model_name = config.get("model", "qwen3:8b")
         if model_name in {"laya-crypto", "laya-crypto:latest", "laya"} or model_name.startswith(("laya-", "gemma4")):
             model_name = "qwen3:8b"
-        self.model = os.environ.get("OLLAMA_MODEL", model_name)
+        from cryptoscope.providers.ollama_model import configured_chat_model
+        self.model = configured_chat_model(model_name)   # OLLAMA_MODEL, retired gemma4 / laya names -> qwen3:8b
         self.url = os.environ.get("OLLAMA_HOST", config["ollama_url"]).strip().rstrip("/")
         if not self.url.startswith(("http://", "https://")):
             self.url = "http://" + self.url
@@ -41,6 +42,9 @@ class LayaProvider:
         self.calls = []
 
     def models(self):
+        from cryptoscope.netprobe import local_down
+        if local_down(self.url):
+            raise ConnectionRefusedError("Ollama is not running at " + self.url)
         with urlopen(self.url + "/api/tags", timeout=5) as response:
             return [m["name"] for m in json.load(response)["models"]]
 

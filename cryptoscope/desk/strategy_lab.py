@@ -66,6 +66,37 @@ Short-term scalpers (meant for 1m / 5m bars; small target, quick exit; same gate
                    or 4 bars
   RSI-2 snapback   enter RSI(2) < 5 with close > EMA200; exit RSI(2) > 60 or 5 bars
   (Donchian, Bollinger, Keltner, Supertrend, Ichimoku and TS momentum above are gate candidates too.)
+Quant-guide additions (2026-12-05; swings confirmed 3 bars later, closed bars only):
+  SMC FVG discount after a bullish break of structure, enter when price retraces into an unfilled bullish
+                   fair-value gap (low[i] > high[i-2]) in the discount half of the leg; exit on a bearish break
+                   or a close below the gap
+  SMC OB retest    after a bullish break, enter on a retest of the order block (last down candle before the
+                   impulse); exit on a close below the block or a bearish break
+  SMC CHoCH        enter on a bullish change of character (first break up after bearish structure); exit on the
+                   next bearish break
+  AVWAP reclaim    VWAP anchored at the last confirmed swing low; enter when the close reclaims it after a close
+                   below it within 5 bars; exit on a close below it
+  MTF variants     Supertrend / EMA cross / SMC FVG entries only while the higher timeframe (1h->4h, 4h->1d,
+                   1d->1w) closes above a rising EMA50; exit when it does not
+  Hurst variants   z-score and Bollinger reversion only when the 100-bar Hurst < 0.35 and OU half-life <= 20 bars;
+                   Supertrend only when Hurst > 0.55
+Research additions (2026-12-06; cryptoscope/desk/strategy_research.py, sources in docs/STRATEGY_RESEARCH.md):
+  Kalman trend     local linear trend filter on log price; enter when the slope's t-stat > 2 above the level;
+                   exit when the slope turns negative
+  IBS reversion    (close - low) / (high - low) < 0.15 on a bar wider than 0.5 ATR14 above EMA100; exit IBS > 0.7,
+                   close > previous high or 8 bars
+  Variance ratio   VR(4) over 96 bars > 1.2: momentum entry (4-bar return > 0, close > EMA20); < 0.8: buy a 4-bar
+                   drop below -1.5 sd, exit close >= SMA20; at most 16 bars
+  Hour drift       mean return of the coming UTC hour over the last 288 bars (one sample a day); enter on the hour
+                   when > 8 bp with t > 3 on >= 10 samples; hold the hour (4h: its hour, daily: weekday; flat below 1h)
+  Taker flow       OI = 2 * taker_buy_volume / volume - 1, EWMA(4); enter its 96-bar z > 2 on an up bar above
+                   EMA50; exit z < 0, close < EMA20 or 8 bars (no taker volume in the candles: no trades)
+  Perm. entropy    order-3 permutation entropy of 48 closes in its lowest 20 % of 200 bars, 24-bar return > 0,
+                   close > EMA50; exit entropy above its median, close < EMA20 or 16 bars
+  Volume shock     log-volume z (previous 96 bars) > 2.5 on an up bar closing in its top 30 % above EMA50; exit
+                   close < the shock bar's low or 8 bars
+  Clenow momentum  90-bar regression of log price: enter R^2 > 0.6, slope > 0, close > EMA50; exit R^2 < 0.3 or
+                   slope < 0
 
 Promotion gate (per candidate, same candles):
   every entry (position 0 -> 1) becomes a bracket trade from StrategyBot.bracket("SCALP", ATR14%):
@@ -78,7 +109,8 @@ Promotion gate (per candidate, same candles):
 Metrics: total return, CAGR, annualised volatility, Sharpe, Sortino, max drawdown, Calmar,
 trades, win rate, profit factor, average trade, exposure, buy-and-hold comparison, in-sample vs
 out-of-sample return, and a permutation p-value (strategy timing vs the same exposure placed at
-random, 1,000 shuffles).
+random; shuffling stops early when luck clearly explains it and goes on, up to 200 shuffles per strategy
+compared, when it may not).
 """
 from __future__ import annotations
 
@@ -93,6 +125,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import numpy as np
 
+from core.quant import rustcore
 from core.quant.validation import (deflated_sharpe, group_bounds, probability_of_backtest_overfitting,
                                    triple_barrier_labels)
 from cryptoscope.desk.engine import INTERVALS, YEAR_SECONDS, significance
@@ -347,7 +380,7 @@ def _ta(c, name, **kw):
     from cryptoscope.desk.indicator_catalog import candles_frame
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        out = getattr(candles_frame(c).ta, name)(**kw)
+        out = getattr(_memo("ta_frame", c, lambda: candles_frame(c)).ta, name)(**kw)
     if not hasattr(out, "columns"):
         out = out.to_frame()
     return [tuple(None if v != v else float(v) for v in row) for row in out.itertuples(index=False)]
@@ -989,6 +1022,237 @@ STRATEGIES: Dict[str, tuple] = {
 }
 
 
+# --------------------------------------------------------------------------- quant-guide additions (2026-12-05)
+# From docs/ZILLERS_Quant_Strategies_Setup_Guide: Smart Money Concepts, multi-timeframe confluence, anchored VWAP and a
+# Hurst / Ornstein-Uhlenbeck regime gate. All long-only on closed bars, same backtest and promotion gate as the rest.
+#   SMC FVG discount   after a bullish break of structure, long when price retraces into an unfilled bullish fair-value
+#                      gap while in the discount half of the leg; exit on a bearish break or a close below the gap
+#   SMC OB retest      after a bullish break, long on a retest of the order block (last down candle before the
+#                      impulse); exit on a close below the block or a bearish break
+#   SMC CHoCH          long on a bullish change of character (first break up after a bearish structure); exit on the
+#                      next bearish break
+#   AVWAP reclaim      VWAP anchored at the last confirmed swing low; long when the close reclaims it after closing
+#                      below it within 5 bars; exit on a close below it
+#   MTF variants       the base strategy's entries only while the higher timeframe (1h->4h, 4h->1d, 1d->1w ...) is in
+#                      an uptrend (HTF close > EMA50 and EMA50 rising, closed HTF bars only); exits when it is not
+#   Hurst variants     rolling Hurst (100 bars, lags 2-19) and OU half-life of log price: mean-reversion entries only
+#                      when H < 0.35 and half-life <= 20 bars, trend entries only when H > 0.55; leaving the regime exits.
+#                      A 100-bar estimate reads a pure random walk at about 0.30-0.45 (small-sample bias), so 0.35,
+#                      not the textbook 0.5, is where reversion starts to be more than noise. Even so, on a pure
+#                      random walk the reversion gate is open ~19% of bars and the trend gate ~15%: a filter, not
+#                      proof; the verdict ladder's nulls decide
+_MEMO: Dict[tuple, Any] = {}
+
+
+def _memo(name: str, c: Candles, fn: Callable[[], Any]) -> Any:
+    """Several strategies share one SMC / Hurst pass over the same candles."""
+    if not c:
+        return fn()
+    key = (name, len(c), c[0]["open_time"], c[-1]["open_time"], round(sum(b["close"] for b in c), 8),
+           round(sum(b["high"] - b["low"] for b in c), 8))
+    if key not in _MEMO:
+        if len(_MEMO) > 64:
+            _MEMO.clear()
+        _MEMO[key] = fn()
+    return _MEMO[key]
+
+
+def _gate_entries(base: Sequence[int], ok: Sequence[Any]) -> List[int]:
+    """Take the base strategy's fresh entries only while `ok`; exit when the base exits or `ok` turns off."""
+    pos, cur = [0] * len(base), 0
+    for i in range(len(base)):
+        if cur == 0 and base[i] == 1 and (i == 0 or base[i - 1] == 0) and ok[i]:
+            cur = 1
+        elif cur == 1 and (base[i] == 0 or not ok[i]):
+            cur = 0
+        pos[i] = cur
+    return pos
+
+
+def _smc_state(c, k: int = 3):
+    from cryptoscope.desk.smc import structure
+    return _memo(f"smc{k}", c, lambda: structure(c, k))
+
+
+def s_smc_fvg_discount(c, k: int = 3):
+    st = _smc_state(c, k)
+    pos, cur, zone = [0] * len(c), 0, None
+    for i, b in enumerate(c):
+        s = st[i]
+        if cur == 0:
+            if s["trend"] == "bull" and s["range_pos"] is not None and s["range_pos"] < 0.5:
+                for bot, top, made in s["fvgs"]:
+                    if made < i and b["low"] <= top and b["close"] >= bot:
+                        cur, zone = 1, (bot, top)
+                        break
+        elif s["trend"] != "bull" or b["close"] < zone[0]:
+            cur, zone = 0, None
+        pos[i] = cur
+    return pos
+
+
+def s_smc_ob_retest(c, k: int = 3):
+    st = _smc_state(c, k)
+    pos, cur, floor = [0] * len(c), 0, None
+    for i, b in enumerate(c):
+        s = st[i]
+        if cur == 0:
+            ob = s["ob"]
+            if s["trend"] == "bull" and s["event"] is None and ob is not None and ob[2] < i - 1 \
+                    and b["low"] <= ob[1] and b["close"] >= ob[0]:
+                cur, floor = 1, ob[0]
+        elif s["trend"] != "bull" or b["close"] < floor:
+            cur, floor = 0, None
+        pos[i] = cur
+    return pos
+
+
+def s_smc_choch(c, k: int = 3):
+    st = _smc_state(c, k)
+    pos, cur = [0] * len(c), 0
+    for i in range(len(c)):
+        if cur == 0 and st[i]["event"] == "choch_up":
+            cur = 1
+        elif cur == 1 and st[i]["trend"] != "bull":
+            cur = 0
+        pos[i] = cur
+    return pos
+
+
+def _sweep_hold(c, entries, max_hold: int = 24):
+    """Long from a sweep bar's close; out when the close loses the sweep's extreme (stop), the target trades, or
+    after max_hold bars. `entries[i]` is None or (stop, target-or-None)."""
+    pos, cur, stop, target, since = [0] * len(c), 0, None, None, 0
+    for i, b in enumerate(c):
+        if cur == 0:
+            if entries[i] is not None:
+                cur, (stop, target), since = 1, entries[i], i
+        elif b["close"] < stop or (target is not None and b["high"] >= target) or i - since >= max_hold:
+            cur, stop, target = 0, None, None
+        pos[i] = cur
+    return pos
+
+
+def s_smc_liquidity_sweep(c, k: int = 3):
+    """Sell-side liquidity sweep (wick under equal lows, close back above) -> long; target the nearest buy-side pool."""
+    from cryptoscope.desk.smc import liquidity
+    lq = _memo(f"liq{k}", c, lambda: liquidity(c, k))
+    ent = [None] * len(c)
+    for i, s in enumerate(lq):
+        if s["sweep"] == "sell_side":
+            above = [p for p in s["buy_pools"] if p > c[i]["close"]]
+            ent[i] = (s["sweep_low"], min(above) if above else None)
+    return _sweep_hold(c, ent)
+
+
+def s_pdl_reclaim(c):
+    """Previous-day-low sweep and reclaim (trades under PDL, closes back above) -> long; target PDH."""
+    from cryptoscope.desk.smc import previous_period_levels
+    lv = _memo("pdl", c, lambda: previous_period_levels(c))
+    ent = [None] * len(c)
+    for i, b in enumerate(c):
+        pl, ph = lv[i]["prev_low"], lv[i]["prev_high"]
+        if pl is not None and b["low"] < pl < b["close"]:
+            ent[i] = (b["low"], ph if ph is not None and ph > b["close"] else None)
+    return _sweep_hold(c, ent)
+
+
+def s_avwap_reclaim(c, k: int = 3, lookback: int = 5):
+    from cryptoscope.desk.smc import anchored_vwap
+    av = anchored_vwap(c, k)
+    cl = [b["close"] for b in c]
+
+    def enter(i):
+        if av[i] is None or cl[i] <= av[i]:
+            return False
+        return any(av[j] is not None and cl[j] < av[j] for j in range(max(0, i - lookback), i))
+    return _hold(enter, lambda i: av[i] is None or cl[i] < av[i], len(c), k + 2)
+
+
+def _htf_ok(c):
+    from cryptoscope.desk.mtf import htf_uptrend
+    return _memo("htf", c, lambda: htf_uptrend(c))
+
+
+def _variant(fn: Callable, on: Callable[[Candles, List[int]], List[int]], name: str) -> Callable:
+    """A strategy that filters another one's positions. `base` and `on` let `position_runner` reuse the base's run."""
+    def gated(c):
+        return on(c, fn(c))
+    gated.__name__, gated.base, gated.on = name, fn, on
+    return gated
+
+
+def position_runner(c: Candles) -> Callable[[Callable], List[int]]:
+    """run(strategy) -> positions on `c`, computing a base strategy once however many variants share it."""
+    done: Dict[Callable, List[int]] = {}
+
+    def run(fn):
+        base = getattr(fn, "base", fn)
+        if base not in done:
+            done[base] = base(c)
+        return done[base] if base is fn else fn.on(c, done[base])
+    return run
+
+
+def _mtf(fn: Callable) -> Callable:
+    return _variant(fn, lambda c, pos: _gate_entries(pos, _htf_ok(c)), f"mtf_{getattr(fn, '__name__', 'strategy')}")
+
+
+def hurst_ou(c: Candles, window: int = 100, max_lag: int = 20) -> List[Optional[tuple]]:
+    """(Hurst, OU half-life in bars) of log closes over the trailing `window` bars, per bar (None while warming up).
+    Half-life from the AR(1) fit dx_t = a + b x_{t-1}: -ln 2 / ln(1 + b) when -1 < b < 0, else infinite."""
+    lp = np.log(np.maximum(np.array([b["close"] for b in c], dtype=float), 1e-12))
+    lags = np.arange(2, max_lag)
+    out: List[Optional[tuple]] = [None] * len(c)
+    for i in range(window - 1, len(c)):
+        w = lp[i - window + 1:i + 1]
+        tau = np.array([np.std(w[k:] - w[:-k]) for k in lags])
+        if tau.min() <= 0:
+            continue
+        h = float(np.polyfit(np.log(lags), np.log(tau), 1)[0])
+        x, dx = w[:-1], np.diff(w)
+        vx = float(np.var(x))
+        b = float(np.mean((x - x.mean()) * (dx - dx.mean())) / vx) if vx > 0 else 0.0
+        hl = -math.log(2) / math.log(1 + b) if -1 < b < 0 else math.inf
+        out[i] = (h, hl)
+    return out
+
+
+def _hurst_ok(c, want: str):
+    reg = _memo("hurst_ou", c, lambda: hurst_ou(c))
+    if want == "revert":
+        return [r is not None and r[0] < 0.35 and r[1] <= 20 for r in reg]
+    return [r is not None and r[0] > 0.55 for r in reg]
+
+
+def _hurst(fn: Callable, want: str) -> Callable:
+    return _variant(fn, lambda c, pos: _gate_entries(pos, _hurst_ok(c, want)), f"{getattr(fn, '__name__', 'strategy')}_hurst_{want}")
+
+
+STRATEGIES.update({
+    "smc_fvg_discount": ("SMC: FVG retest in discount after BOS", "smc", s_smc_fvg_discount),
+    "smc_ob_retest": ("SMC: order-block retest after BOS", "smc", s_smc_ob_retest),
+    "smc_choch": ("SMC: bullish change of character", "smc", s_smc_choch),
+    "smc_liquidity_sweep": ("SMC: sell-side liquidity sweep under equal lows, reclaim", "smc", s_smc_liquidity_sweep),
+    "pdl_reclaim": ("Previous-day-low sweep and reclaim, target PDH", "smc", s_pdl_reclaim),
+    "avwap_reclaim": ("Anchored VWAP reclaim (swing-low anchor)", "vwap", s_avwap_reclaim),
+    "mtf_supertrend": ("Supertrend, higher timeframe uptrend only", "mtf", _mtf(s_supertrend)),
+    "mtf_ema_cross": ("EMA 12/26 cross, higher timeframe uptrend only", "mtf", _mtf(s_ema_cross)),
+    "mtf_smc_fvg": ("SMC FVG retest, higher timeframe uptrend only", "mtf", _mtf(s_smc_fvg_discount)),
+    "zscore_revert_hurst": ("Z-score reversion, Hurst < 0.35 + short OU half-life", "hurst regime",
+                            _hurst(s_zscore_revert, "revert")),
+    "bollinger_hurst": ("Bollinger reversion, Hurst < 0.35 + short OU half-life", "hurst regime",
+                        _hurst(s_bollinger, "revert")),
+    "supertrend_hurst": ("Supertrend, Hurst > 0.55 (persistent trend)", "hurst regime", _hurst(s_supertrend, "trend")),
+})
+
+# Research additions (2026-12-06): Kalman trend, IBS, variance-ratio switch, hour-of-day drift, taker order flow,
+# permutation entropy, volume shock, Clenow momentum. Same backtest, same gate; see cryptoscope/desk/strategy_research.py.
+from cryptoscope.desk.strategy_research import RESEARCH_STRATEGIES  # noqa: E402  (self-contained, no cycle)
+
+STRATEGIES.update(RESEARCH_STRATEGIES)
+
+
 # --------------------------------------------------------------------------- regime-gated variants
 # Market regime per bar (closed bars only): trend_up = Kaufman efficiency ratio(20) > 0.35, close > EMA50 and EMA50
 # above its value 10 bars ago; range = ER(20) < 0.20; otherwise mixed. A variant "<key>@trend" trades its base
@@ -998,6 +1262,9 @@ STRATEGIES: Dict[str, tuple] = {
 # fleet trades changes with the market - and only what passes the gate is traded.
 def regime_labels(c: Candles, n: int = 20) -> List[Optional[str]]:
     cl = [b["close"] for b in c]
+    fast = rustcore.regime_labels(cl, n)
+    if fast is not None:
+        return fast
     e50 = ema(cl, 50)
     out: List[Optional[str]] = [None] * len(c)
     for i in range(max(n, 60), len(c)):
@@ -1014,11 +1281,10 @@ def regime_labels(c: Candles, n: int = 20) -> List[Optional[str]]:
 
 
 def _in_regime(fn: Callable, want: str) -> Callable:
-    def gated(c):
-        pos, lab = fn(c), regime_labels(c)
+    def on(c, pos):
+        lab = regime_labels(c)
         return [p if lab[i] == want else 0 for i, p in enumerate(pos)]
-    gated.__name__ = f"{getattr(fn, '__name__', 'strategy')}_in_{want}"
-    return gated
+    return _variant(fn, on, f"{getattr(fn, '__name__', 'strategy')}_in_{want}")
 
 
 _REGIME_OF = {"trend": "trend", "breakout": "trend", "momentum": "trend", "volume": "trend",
@@ -1045,9 +1311,11 @@ def meta_label_report(c: Candles, key: str, interval: str, fee_bps: float = 10.0
 
 # --------------------------------------------------------------------------- backtest
 def backtest(c: Candles, pos: Sequence[int], fee_bps: float, bars_per_year: float, oos_split: float = 0.7,
-             slippage_bps: float = 0.0) -> Dict[str, object]:
+             slippage_bps: float = 0.0, detail: bool = True, tests: int = 1) -> Dict[str, object]:
     """Position decided on bar t close, executed at bar t+1 open. `slippage_bps` per side is added to the fee
-    (LEAN ConstantSlippageModel). MAE / MFE use each held bar's low / high (LEAN TradeStatistics)."""
+    (LEAN ConstantSlippageModel). MAE / MFE use each held bar's low / high (LEAN TradeStatistics).
+    `detail=False` leaves out the luck test, the extra metrics and the report data (half the time); `tests` is the
+    number of strategies compared on this history, for the luck test."""
     n, fee = len(c), (fee_bps + slippage_bps) / 10000
     eq, curve, rets = 1.0, [1.0], []
     trades, cur, entry, held_bars = [], 0, None, 0
@@ -1088,9 +1356,7 @@ def backtest(c: Candles, pos: Sequence[int], fee_bps: float, bars_per_year: floa
     cagr = curve[-1] ** (1 / years) - 1 if years > 0 and curve[-1] > 0 else None
     wins, losses = [x for x in trades if x > 0], [x for x in trades if x <= 0]
     split = max(1, int(n * oos_split))
-    fwd = [c[t + 1]["close"] / c[t]["close"] - 1 for t in range(n - 1)]
-    p = significance([1 if x else -1 for x in pos[:-1]], fwd) if any(pos) and not all(pos) else None
-    return {
+    out = {
         "total_return": curve[-1] - 1, "cagr": cagr,
         "vol": sd * math.sqrt(bars_per_year), "sharpe": mean / sd * math.sqrt(bars_per_year) if sd else 0.0,
         "sortino": mean / dsd * math.sqrt(bars_per_year) if dsd else None,
@@ -1100,7 +1366,14 @@ def backtest(c: Candles, pos: Sequence[int], fee_bps: float, bars_per_year: floa
         "avg_trade": sum(trades) / len(trades) if trades else None,
         "exposure": held_bars / max(1, n - 1),
         "in_sample_return": curve[split - 1] - 1, "out_of_sample_return": curve[-1] / curve[split - 1] - 1,
-        "p_value": p, "curve": curve,
+        "curve": curve,
+    }
+    if not detail:
+        return out
+    fwd = [c[t + 1]["close"] / c[t]["close"] - 1 for t in range(n - 1)]
+    p = significance([1 if x else -1 for x in pos[:-1]], fwd, tests=tests) if any(pos) and not all(pos) else None
+    return {
+        **out, "p_value": p,
         # PSR, MinTRL, Ulcer/UPI, Omega, tail ratio, gain-to-pain, SQN, K-ratio, MAR (core/quant/metrics_extra.py)
         **_extra_metrics(rets, curve, trades, bars_per_year),
         # QuantConnect LEAN statistics and report data
@@ -1151,7 +1424,8 @@ def all_strategies() -> Dict[str, tuple]:
 
 
 def run_lab(c: Candles, interval: str = "1d", fee_bps: float = 10.0, only: Optional[List[str]] = None, slippage_bps: float = 0.0,
-            catalog: bool = True) -> Dict[str, object]:
+            catalog: bool = True, detail: bool = True) -> Dict[str, object]:
+    """Backtest and gate every strategy (or those in `only`). `detail=False` is for searches that read the gate alone."""
     if interval not in INTERVALS:
         raise ValueError("Unsupported interval")
     if len(c) < 150:
@@ -1160,15 +1434,13 @@ def run_lab(c: Candles, interval: str = "1d", fee_bps: float = 10.0, only: Optio
     bh_curve = [b["close"] / c[0]["open"] for b in c]
     bh = {"total_return": c[-1]["close"] / c[0]["open"] - 1,
           "max_drawdown": min(v / max(bh_curve[:i + 1]) - 1 for i, v in enumerate(bh_curve))}
-    rows, positions = [], {}
-    for key, (label, family, fn) in all_strategies().items():
-        if only and key not in only:
-            continue
-        if not only and key in REGIME_STRATEGIES:      # regime variants run in the daily strategy search only
-            continue
+    rows, positions, run = [], {}, position_runner(c)
+    # regime variants run in the daily strategy search only
+    chosen = {k: v for k, v in all_strategies().items() if (k in only if only else k not in REGIME_STRATEGIES)}
+    for key, (label, family, fn) in chosen.items():
         try:
-            pos = fn(c)
-            m = backtest(c, pos, fee_bps, bpy, slippage_bps=slippage_bps)
+            pos = run(fn)
+            m = backtest(c, pos, fee_bps, bpy, slippage_bps=slippage_bps, detail=detail, tests=len(chosen))
         except Exception as exc:  # one broken strategy never takes the lab down
             rows.append({"key": key, "label": label, "family": family, "error": type(exc).__name__})
             continue
@@ -1177,7 +1449,7 @@ def run_lab(c: Candles, interval: str = "1d", fee_bps: float = 10.0, only: Optio
         rows.append({"key": key, "label": label, "family": family, **m})
     ok = [r for r in rows if "error" not in r]
     m_tests = max(1, len(ok))
-    for r in ok:  # Bonferroni across all strategies tested on the same data
+    for r in ok if detail else ():  # Bonferroni across all strategies tested on the same data
         r["significant"] = r["p_value"] is not None and r["p_value"] < 0.05 / m_tests
     try:
         gate = gate_candidates(c, positions, interval, fee_bps)

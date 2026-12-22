@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
-const state = {tz: store('desk.tz', 'IST'), ccy: store('desk.ccy', 'INR'), fx: null, data: null, charts: null};
+const state = {tz: store('desk.tz', 'IST'), ccy: store('desk.ccy', 'INR'), fx: null, data: null, charts: null, dailyLog: null};
 
 const inr = () => state.ccy === 'INR' && state.fx;
 const k = () => inr() ? state.fx.rate : 1;
@@ -43,6 +43,17 @@ function charts() {
   return state.charts;
 }
 
+// Shrink a card value that would wrap (e.g. crore-sized ₹ amounts) down to 11px; below that the CSS lets it wrap.
+function fitKpis() {
+  document.querySelectorAll('#kpis .kpi .v').forEach(v => {
+    v.style.fontSize = '';
+    let size = parseFloat(getComputedStyle(v).fontSize);
+    const lines = () => v.getBoundingClientRect().height / parseFloat(getComputedStyle(v).lineHeight);
+    while (lines() > 1.5 && size > 11) { size -= 1; v.style.fontSize = size + 'px'; }
+  });
+}
+new ResizeObserver(fitKpis).observe($('kpis'));
+
 function render() {
   const d = state.data; if (!d) return;
   const t = d.totals, s = d.stats;
@@ -57,6 +68,7 @@ function render() {
      s.win_rate != null && s.breakeven_win_rate != null ? (s.win_rate >= s.breakeven_win_rate ? 'up' : 'dn') : ''],
     ['MAX DRAWDOWN', pct(s.max_drawdown), 'realised equity curve', s.max_drawdown < 0 ? 'dn' : ''],
   ].map(([k1, v, sub, c, extra]) => `<div class="kpi ${extra || ''}"><div class="k">${k1}</div><div class="v ${c}">${v}</div><div class="s">${sub}</div></div>`).join('');
+  fitKpis();
 
   $('periods').innerHTML = [['TODAY', 'today'], ['7 DAYS', '7d'], ['30 DAYS', '30d'], ['ALL TIME', 'all']].map(([l, key]) =>
     `<div><span>${l}</span><b class="${cls(d.periods[key].pnl)}">${money(d.periods[key].pnl, true)}</b> <em>${d.periods[key].trades} trades</em></div>`).join('');
@@ -141,6 +153,85 @@ function render() {
   $('fleet').className = 'gov ' + (fl.running ? 'ok' : '');
   $('halt').innerHTML = d.halted ? '<span class="dn">KILL SWITCH ENGAGED — no new trades</span>' : '';
   $('updated').textContent = 'updated ' + when(d.generated_at).slice(11);
+  renderTax(d.india_tax);
+  renderDaily();
+  renderRuin(d.risk_of_ruin);
+  const wr = r => r.win_rate == null ? '—' : Math.round(r.win_rate * 100) + '%';
+  table('byhour', [['HOUR (UTC)'], ['TRADES', 'num'], ['WIN', 'num'], ['P&L', 'num']],
+    (d.by_hour || []).map(r => `<tr><td>${String(r.hour).padStart(2, '0')}:00</td><td class="num">${r.trades}</td><td class="num">${wr(r)}</td>` +
+      `<td class="num ${cls(r.pnl)}">${money(r.pnl, true)}</td></tr>`), 'No closed trades yet.');
+  table('byday', [['DAY'], ['TRADES', 'num'], ['WIN', 'num'], ['P&L', 'num']],
+    (d.by_weekday || []).map(r => `<tr><td>${esc(r.day)}</td><td class="num">${r.trades}</td><td class="num">${wr(r)}</td>` +
+      `<td class="num ${cls(r.pnl)}">${money(r.pnl, true)}</td></tr>`), 'No closed trades yet.');
+}
+
+// DAILY: /api/pnl/daily buckets days in the chosen time zone on the server, so a tz switch refetches.
+const hm = t => t ? new Date((t + off()) * 1000).toISOString().slice(11, 16) : '—';
+function renderDaily() {
+  const d = state.dailyLog;
+  if (!d || d.tz !== state.tz) return;
+  const out = {logout: 'logout', expired: 'session expired', revoked: 'signed out (password change)'};
+  table('daily-log', [[`DAY (${esc(d.tz)})`], ['REALISED', 'num'], ['TRADES', 'num'], ['W / L', 'num'], ['WIN', 'num'], ['FEES', 'num'],
+    ['BOT FILLS', 'num'], ['LOGIN'], ['LOGOUT']],
+    d.days.map(r => `<tr><td><b>${esc(r.date)}</b>${r.today ? ' <span class="muted">today</span>' : ''}` +
+      `${r.previous_account ? '<span class="prev" title="before the current paper account started">prev. account</span>' : ''}</td>` +
+      `<td class="num ${r.trades ? cls(r.realized) : 'muted'}">${r.trades ? money(r.realized, true) : '—'}</td>` +
+      `<td class="num">${r.trades || '—'}</td><td class="num">${r.trades ? `${r.wins} / ${r.losses}` : '—'}</td>` +
+      `<td class="num">${r.win_rate == null ? '—' : Math.round(r.win_rate * 100) + '%'}</td>` +
+      `<td class="num">${r.fills ? money(r.fees) : '—'}</td>` +
+      `<td class="num">${r.bot_fills ? `${r.bot_fills} <span class="muted">${money(r.bot_fees)}</span>` : '—'}</td>` +
+      `<td class="ev">${r.login ? hm(r.login) + (r.logins > 1 ? ` <span class="muted">+${r.logins - 1} more</span>` : '') : '—'}</td>` +
+      `<td class="ev">${r.logout ? hm(r.logout) + (r.logout_event !== 'logout' ? ` <span class="muted">${out[r.logout_event] || esc(r.logout_event)}</span>` : '') : '—'}</td></tr>`),
+    'No trades, fills or sign-ins recorded yet.');
+  $('dl-note').textContent = 'Realised P&L, wins / losses and win rate count fleet trades by the day they closed; fees are fleet fills that day; ' +
+    'bot fills are grid / DCA paper-bot fills and their fees. LOGIN is the first dashboard sign-in that day, LOGOUT the last sign-out ' +
+    '(or the moment an idle session ran out after 7 days). Sign-outs are recorded from this version on; "—" means nothing was recorded.';
+}
+async function loadDaily() {
+  const tz = state.tz;
+  try {
+    const r = await fetch('/api/pnl/daily?tz=' + encodeURIComponent(tz));
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    if (d.tz === state.tz) { state.dailyLog = d; renderDaily(); }
+  } catch (e) {
+    if (!state.dailyLog) table('daily-log', [], [], 'Daily log unavailable.');
+  }
+}
+
+function renderRuin(r) {
+  if (!r || r.status !== 'OK') {
+    $('ruin').innerHTML = `<div><span>Monte Carlo</span><b class="muted">needs ${r ? r.required : 20} closed trades (have ${r ? r.trades : 0})</b></div>`;
+    return;
+  }
+  const cell = (l, v, c = '') => `<div><span>${l}</span><b class="${c}">${v}</b></div>`;
+  $('ruin').innerHTML = [
+    cell('Median result', pct(r.final_return.p50), cls(r.final_return.p50)),
+    cell('Bad case (5%)', pct(r.final_return.p05), cls(r.final_return.p05)),
+    cell('Good case (95%)', pct(r.final_return.p95), cls(r.final_return.p95)),
+    cell('Chance of a loss', Math.round(r.p_loss * 100) + '%', r.p_loss > 0.5 ? 'dn' : ''),
+    cell('Chance of a 20% drawdown', Math.round(r.p_drawdown_20 * 100) + '%', r.p_drawdown_20 > 0.2 ? 'dn' : ''),
+    cell('Chance of losing half', Math.round(r.p_ruin_50 * 100) + '%', r.p_ruin_50 > 0.01 ? 'dn' : ''),
+    cell('Typical worst drawdown', pct(r.max_drawdown.p50), 'dn'),
+  ].join('');
+  $('ruin-note').textContent = `Based on ${r.trades_sampled} closed trades, ${r.sims.toLocaleString()} simulations of ${r.horizon} trades. ` +
+    'Shows how much luck alone can move the result with the same trades; it is not a forecast.';
+}
+
+function renderTax(tx) {
+  if (!tx || tx.status !== 'OK') { table('tax', [], [], 'Tax view unavailable.'); $('tax-note').textContent = ''; return; }
+  const rows = tx.years.map(y => `<tr><td><b>${esc(y.fy)}</b></td><td class="num">${y.transfers} <span class="muted">(${y.winning} won)</span></td>` +
+    `<td class="num">${money(y.consideration)}</td><td class="num up">${money(y.gains)}</td><td class="num dn">${money(y.losses_disallowed)}</td>` +
+    `<td class="num ${cls(y.net_pnl)}">${money(y.net_pnl, true)}</td><td class="num dn">${money(-y.tax)}</td>` +
+    `<td class="num ${cls(y.after_tax_pnl)}"><b>${money(y.after_tax_pnl, true)}</b></td>` +
+    `<td class="num">${y.tax_on_net == null ? (y.tax > 0 ? '<span class="dn">tax on a net loss</span>' : '—') : pct(y.tax_on_net, 0)}</td>` +
+    `<td class="num">${money(y.tds)}</td><td class="num">${money(y.tds_refund_due)}</td></tr>`);
+  table('tax', [['Financial year'], ['Transfers', 'num'], ['Sale value', 'num'], ['Taxable gains', 'num'], ['Losses (no set-off)', 'num'],
+                ['Net P&amp;L', 'num'], [`Tax ${(tx.rate * 100).toFixed(1)}%`, 'num'], ['After tax', 'num'], ['Tax / net', 'num'],
+                ['TDS 1% (Indian exch.)', 'num'], ['TDS refund due', 'num']], rows, 'No closed fleet trades yet.');
+  $('tax-note').textContent = 'Each winning sale is taxed on its own gain (sale value minus cost; fees are not deductible); ' +
+    'losing sales cannot be set off or carried forward. TDS is withheld only by Indian exchanges and is credited against the tax. ' +
+    'Paper trades, surcharge not modelled — an estimate, not tax advice.';
 }
 
 function toggles() {
@@ -164,12 +255,14 @@ async function load() {
   }
 }
 
-document.querySelectorAll('#tz-seg button').forEach(b => b.addEventListener('click', () => { state.tz = b.dataset.tz; save('desk.tz', state.tz); toggles(); render(); }));
+document.querySelectorAll('#tz-seg button').forEach(b => b.addEventListener('click', () => { state.tz = b.dataset.tz; save('desk.tz', state.tz); toggles(); render(); loadDaily(); }));
 document.querySelectorAll('#ccy-seg button').forEach(b => b.addEventListener('click', () => { state.ccy = b.dataset.ccy; save('desk.ccy', state.ccy); toggles(); render(); }));
 fetch('/api/fx/rate').then(r => r.json()).then(r => { state.fx = (r.status === 'available' || r.status === 'stale') && r.rate > 0 ? r : null; toggles(); render(); }).catch(toggles);
 toggles();
 load();
 setInterval(load, 15000);
+loadDaily();
+setInterval(loadDaily, 60000);
 async function insights() {
   try {
     const d = await fetch('/api/insights/scores').then(r => r.json());

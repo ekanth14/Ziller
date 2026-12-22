@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -72,13 +73,18 @@ class FleetManager:
             log_path = logs / f"fleet-{time.strftime('%Y%m%d-%H%M%S')}.log"
             handle = open(log_path, "w", encoding="utf-8")  # noqa: SIM115 - owned by the child for its lifetime
             flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+            # The fleet stamps its control / health files with this id. Its own os.getpid() is not proc.pid on
+            # Windows: the venv's python.exe is a launcher that starts the real interpreter as a child process.
+            run_id = uuid.uuid4().hex
+            env = self._child_env(mode)
+            env["ZILLERS_FLEET_RUN_ID"] = run_id
             self._proc = subprocess.Popen(
                 [self.python, "-B", "-m", "cryptoscope.orchestrator", "--mode", mode, "--symbols", *symbols],
-                cwd=str(self.root), env=self._child_env(mode), stdout=handle, stderr=subprocess.STDOUT,
+                cwd=str(self.root), env=env, stdout=handle, stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL, creationflags=flags,
             )
             self._meta = {"mode": mode, "symbols": symbols, "started_at": time.time(), "started_by": actor,
-                          "log": str(log_path.relative_to(self.root)), "pid": self._proc.pid}
+                          "log": str(log_path.relative_to(self.root)), "pid": self._proc.pid, "run_id": run_id}
         return self.status()
 
     def notify(self, text: str) -> Dict[str, Any]:
@@ -139,6 +145,27 @@ class FleetManager:
         except (OSError, ValueError):
             return None
 
+    def health(self, max_age: float = 30.0) -> Optional[Dict[str, Any]]:
+        """Per-bot health the running fleet writes every 5 s (work/runtime/fleet_health.json), or None when the
+        fleet is off, the file belongs to another process, or it is stale."""
+        with self._lock:
+            proc = self._proc
+        if not proc or proc.poll() is not None:
+            return None
+        try:
+            h = json.loads((self.root / "work" / "runtime" / "fleet_health.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not self._is_ours(h) or time.time() - float(h.get("updated_at") or 0) > max_age:
+            return None
+        return h
+
+    def _is_ours(self, state: Dict[str, Any]) -> bool:
+        """Whether a control / health file was written by the fleet process this manager started."""
+        with self._lock:
+            proc, run_id = self._proc, self._meta.get("run_id")
+        return bool(proc and (state.get("pid") == proc.pid or (run_id and state.get("run_id") == run_id)))
+
     def status(self) -> Dict[str, Any]:
         with self._lock:
             proc, meta = self._proc, dict(self._meta)
@@ -149,8 +176,9 @@ class FleetManager:
         if running:
             out["uptime_s"] = round(time.time() - meta["started_at"])
             ctl = self._control()
-            if ctl and ctl.get("pid") == proc.pid:          # live state written by the fleet's CommandBot
+            if ctl and self._is_ours(ctl):                  # live state written by the fleet's CommandBot
                 out["symbols"] = ctl.get("symbols", out.get("symbols"))
+                out["exit_only"] = ctl.get("exit_only") or []     # held coins kept only to manage their exit
                 out["paused"], out["pause_reason"] = bool(ctl.get("paused")), ctl.get("pause_reason", "")
         out["log_tail"] = self.tail()
         return out

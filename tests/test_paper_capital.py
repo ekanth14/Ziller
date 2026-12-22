@@ -136,7 +136,7 @@ def test_live_badge_ignores_vetoes_from_before_the_fleet_started():
     new = {"position": None, "last": {"risk": {"timestamp": 900.0, "decision": "VETOED", "veto_reasons": "BELOW_MIN_ORDER: $2.75"}}}
     assert _status(old, fleet_started=500.0) == "WATCHING"
     assert _status(new, fleet_started=500.0) == "BLOCKED: BELOW_MIN_ORDER"
-    assert _status(old) == "BLOCKED: MAX_POSITIONS"                        # fleet off: the last known reason is shown
+    assert _status(old) == "FULL: MAX_POSITIONS"                        # fleet off: the last known reason is shown
 
 
 def test_changing_capital_keeps_the_chosen_limits(tmp_path):

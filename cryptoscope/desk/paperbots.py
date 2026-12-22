@@ -7,9 +7,12 @@ with a taker-equivalent fee per fill. An order created on a candle can only fill
 
 GRID  (spot, neutral)
   levels L0 < L1 < ... < Ln evenly spaced in [lower, upper]; equal quote per grid.
-  Start: market-buy inventory for every level above the price (so those sells can rest), then
-  rest buys on the levels below. Buy filled at Li -> rest sell at Li+1. Sell filled at Li -> rest
-  buy at Li-1. Each buy->sell round trip earns qty x (Li+1 - Li) minus fees.
+  Each cell [Li, Li+1] holds exactly one order: a sell at Li+1 (with inventory) or a buy at Li.
+  Start: market-buy inventory for every cell whose top is above the price (those sells rest), and
+  rest a buy for every cell entirely below it. Buy filled at Li -> rest sell at Li+1. Sell filled at
+  Li -> rest buy at Li-1. Each buy->sell round trip earns qty x (Li+1 - Li) minus fees.
+  (Until 2026-12-06 the cell holding the start price got both orders: the grid spent one grid more
+  than its investment, and that cell's buy later stacked a second sell on the same level.)
 
 DCA   (spot, long)
   Base order at market. Safety order k (k = 1..N) rests at
@@ -97,7 +100,7 @@ def grid_start(cfg, price, ts):
     for i, L in enumerate(levels):
         if i > 0 and L > price:
             state["orders"].append({"side": "SELL", "level": i, "price": L, "qty": per_grid / levels[i - 1], "cost": levels[i - 1], "since": ts})
-        elif L < price and i < n:
+        elif i < n and levels[i + 1] <= price:      # the whole cell above this level is below the price
             state["orders"].append({"side": "BUY", "level": i, "price": L, "qty": per_grid / L, "since": ts})
     return state, fills
 
@@ -188,6 +191,25 @@ def dca_step(cfg, state, candle):
 
 
 # --------------------------------------------------------------------------- manager
+def summarize(b, mark: Optional[float]) -> Dict[str, Any]:
+    """Equity, P&L and order state of one bot row (`bots` table) marked at `mark` (start price when unknown)."""
+    cfg, state = json.loads(b["config"]), json.loads(b["state"])
+    mark = mark or state.get("start_price")
+    equity = state["cash"] + state["base"] * mark
+    out = {"id": b["id"], "kind": b["kind"], "symbol": b["symbol"], "status": b["status"], "config": cfg,
+           "created_at": b["created_at"], "mark": mark, "cash": state["cash"], "base": state["base"],
+           "equity": equity, "pnl": equity - cfg["investment"], "pnl_pct": equity / cfg["investment"] - 1,
+           "realized": state["realized"], "fees": state["fees"], "fills": state["fill_count"],
+           "hold_pnl_pct": mark / state["start_price"] - 1 if state.get("start_price") else None}
+    if b["kind"] == "GRID":
+        out.update(round_trips=state["round_trips"], open_orders=len(state["orders"]),
+                   in_range=cfg["lower"] <= mark <= cfg["upper"], levels=state["levels"])
+    else:
+        out.update(cycles=state["cycles"], avg_entry=state.get("avg_entry"), take_profit_price=state.get("take_profit_price"),
+                   safety_left=len(state.get("safety", [])))
+    return out
+
+
 class PaperBotManager:
     def __init__(self, path: str, candles: Callable[[str, int], List[Dict[str, float]]],
                  price: Callable[[str], float], gate: Callable[[], bool] = lambda: True,
@@ -276,21 +298,7 @@ class PaperBotManager:
             threading.Thread(target=self.notify, args=(text,), daemon=True).start()
 
     def summary(self, b, mark: Optional[float]) -> Dict[str, Any]:
-        cfg, state = json.loads(b["config"]), json.loads(b["state"])
-        mark = mark or state.get("start_price")
-        equity = state["cash"] + state["base"] * mark
-        out = {"id": b["id"], "kind": b["kind"], "symbol": b["symbol"], "status": b["status"], "config": cfg,
-               "created_at": b["created_at"], "mark": mark, "cash": state["cash"], "base": state["base"],
-               "equity": equity, "pnl": equity - cfg["investment"], "pnl_pct": equity / cfg["investment"] - 1,
-               "realized": state["realized"], "fees": state["fees"], "fills": state["fill_count"],
-               "hold_pnl_pct": mark / state["start_price"] - 1 if state.get("start_price") else None}
-        if b["kind"] == "GRID":
-            out.update(round_trips=state["round_trips"], open_orders=len(state["orders"]),
-                       in_range=cfg["lower"] <= mark <= cfg["upper"], levels=state["levels"])
-        else:
-            out.update(cycles=state["cycles"], avg_entry=state.get("avg_entry"), take_profit_price=state.get("take_profit_price"),
-                       safety_left=len(state.get("safety", [])))
-        return out
+        return summarize(b, mark)
 
     def get(self, bot_id: str) -> Dict[str, Any]:
         with closing(self._db()) as db:

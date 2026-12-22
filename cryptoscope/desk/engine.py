@@ -186,26 +186,52 @@ def pm_decision(votes: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- significance
-def significance(votes: Sequence[int], fwd: Sequence[float], trials: int = 1000, seed: int = 7) -> Optional[float]:
-    """Permutation test (idea from Jesse's rule-significance testing).
+STOP_HITS = 50          # random runs that must match a rule before the luck test gives up on it
+DRAWS_PER_TEST = 200    # shuffles allowed per rule compared: the smallest p is then a tenth of the bar 0.05 / rules
+
+
+def permutation_hits(v, r, max_draws: int, stop_hits: int, seed: int, active: int, actual: float):
+    """(hits, draws used): shuffle until `stop_hits` random runs reach the real edge, or `max_draws` are used."""
+    import numpy as np
+
+    rng, hits, used, block = np.random.default_rng(seed), 0, 0, 250
+    while used < max_draws:
+        perms = np.stack([rng.permutation(v) for _ in range(min(block, max_draws - used))])
+        seen = hits + np.cumsum((perms * r).sum(axis=1) / active >= actual)
+        if seen[-1] >= stop_hits:
+            return stop_hits, used + int(np.searchsorted(seen, stop_hits)) + 1
+        hits, used = int(seen[-1]), used + len(perms)
+    return hits, used
+
+
+def significance(votes: Sequence[int], fwd: Sequence[float], trials: int = 1000, seed: int = 7, tests: int = 1) -> Optional[float]:
+    """Permutation test (idea from Jesse's rule-significance testing), stopped early where the answer is clear.
 
     Edge = mean of vote x forward return over the sessions where the model voted. The null keeps
     the model's exact vote counts but assigns them to random sessions (shuffles the vote vector
-    against the real forward returns) `trials` times. p = share of random runs whose edge is at
-    least the real one (+1 smoothing). Small p -> the rule's timing beats chance on this history.
+    against the real forward returns). p = share of random runs whose edge is at least the real one.
+    Small p -> the rule's timing beats chance on this history.
+
+    Sequential rule of Besag & Clifford (1991; see Fischer & Ramdas, arXiv 2401.07365): stop at the 50th random
+    run that reaches the real edge, with p = 50 / draws; otherwise p = (hits + 1) / (draws + 1) at the limit. Both
+    are valid p-values. A rule no better than chance stops after ~100 draws, and at p = 0.05 the precision is that
+    of 1,000 draws. `tests` = rules compared on the same history: the bar is then 0.05 / tests, which 1,000 draws
+    can never reach above 50 rules (the smallest p is 1 / 1,001), so the limit grows with it.
     """
     import numpy as np
 
+    from core.quant import rustcore
+
+    limit = max(trials, DRAWS_PER_TEST * tests)
     v = np.asarray(votes, dtype=float)
     r = np.asarray(fwd, dtype=float)
     active = v != 0
     if active.sum() < 10 or len(v) < 20:
         return None
     actual = float((v * r)[active].mean())
-    rng = np.random.default_rng(seed)
-    perms = np.stack([rng.permutation(v) for _ in range(trials)])
-    edges = (perms * r).sum(axis=1) / active.sum()
-    return float((np.sum(edges >= actual) + 1) / (trials + 1))
+    args = (v, r, limit, STOP_HITS, seed, int(active.sum()), actual)
+    hits, used = rustcore.permutation_hits(*args) or permutation_hits(*args)      # same draws, same answer
+    return hits / used if hits >= STOP_HITS else (hits + 1) / (used + 1)
 
 
 # --------------------------------------------------------------------------- desk

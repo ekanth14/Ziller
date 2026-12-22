@@ -116,9 +116,23 @@ def evaluate(rows: Sequence[Dict[str, Any]], now: float) -> List[Dict[str, Any]]
     """Every context with enough decisions, with its statistics, q-value and suggested status (no memory)."""
     rows = [r for r in rows if r.get("ret") is not None and r["ts"] >= now - LOOKBACK_DAYS * 86400]
     out, seen_sets = [], set()
+    # rows indexed by each (feature, value): a context's rows are then one set intersection instead of two passes
+    # of matches() over every row (1.3 M calls, ~1.2 s on each Learning page poll, 14 Dec)
+    by_fv: Dict[Tuple[str, Any], set] = {}
+    for i, r in enumerate(rows):
+        for kv in r["features"].items():
+            try:
+                by_fv.setdefault(kv, set()).add(i)
+            except TypeError:                            # an unhashable feature value: matches() handles it below
+                pass
+    every = range(len(rows))
     for cond in sorted(candidate_conditions(rows), key=lambda c: (len(c), c)):     # simplest first
-        inside = sorted((r for r in rows if matches(cond, r["features"])), key=lambda r: r["ts"])
-        rest = [r["ret"] for r in rows if not matches(cond, r["features"])]
+        try:
+            members = set.intersection(*(by_fv.get(tuple(c), set()) for c in cond)) if cond else set(every)
+        except TypeError:
+            members = {i for i in every if matches(cond, rows[i]["features"])}
+        inside = sorted((rows[i] for i in members), key=lambda r: r["ts"])
+        rest = [rows[i]["ret"] for i in every if i not in members]
         key = frozenset(r["intent_id"] for r in inside)
         if key in seen_sets or len(inside) > MAX_SHARE * len(rows) or len(rest) < MIN_REST:
             continue                                     # a duplicate of a simpler context, or not a context at all

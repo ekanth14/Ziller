@@ -54,6 +54,7 @@ class DebateBot(BaseBot):
             from cryptoscope.agents.analyst_team import AnalystTeam
             self.analysts = AnalystTeam()
         self.analyst_vetoes: int = 0
+        self.digests_added: int = 0
 
         self.subscribe(RiskPreApproved)
         self.subscribe(TradeIntent)
@@ -99,6 +100,21 @@ class DebateBot(BaseBot):
         except Exception:
             return {}
 
+    async def _chart_digest(self, pre: RiskPreApproved) -> Optional[str]:
+        """One-line chart facts (trend, RSI, ATR, SMC, liquidity, prior-day levels) for the debate prompt.
+        Context only: the debate can still only veto. Any problem -> no digest, never a delay beyond 4 s."""
+        md = (pre.intent.metadata or {}) if pre.intent else {}
+        interval = md.get("interval") if md.get("interval") in ("1m", "5m", "15m", "1h", "4h") else "15m"
+        try:
+            from cryptoscope.agents.chart_digest import live, to_text
+            d = await asyncio.wait_for(asyncio.to_thread(live, pre.symbol, interval, 300), timeout=4.0)
+            text = to_text(d)
+            if text:
+                self.digests_added += 1
+            return text or None
+        except Exception:
+            return None
+
     async def _meta_assess(self, pre: RiskPreApproved) -> Dict[str, Any]:
         """Ask THX-02 and Laya 'take or skip?'. Returns {} -style 'no opinion' fields on any problem."""
         from cryptoscope.agents.decision_models import enforce_enabled
@@ -135,6 +151,13 @@ class DebateBot(BaseBot):
         # the decision bar. This optional context carries no sizing authority.
         if pre.intent and 'debate_context' in pre.intent.metadata:
             indicators['replay_context'] = pre.intent.metadata['debate_context']
+
+        # Chart digest (structured chart facts for the LLM): live context only, never for a replayed decision.
+        chart = None
+        if 'replay_context' not in indicators and os.environ.get("ZILLERS_CHART_DIGEST", "1") != "0":
+            chart = await self._chart_digest(pre)
+            if chart:
+                indicators["chart"] = chart
 
         # THX-02 / Laya meta-label check runs alongside the LLM debate; it never delays or blocks it.
         meta_task = asyncio.ensure_future(self._meta_assess(pre))
@@ -203,6 +226,8 @@ class DebateBot(BaseBot):
             meta = {"errors": {"sidecar": "timeout"}}
         if team is not None:
             meta = {**(meta or {}), "analysts": team}
+        if chart:
+            meta = {**(meta or {}), "chart_digest": chart}
         result_event = DebateResult(
             intent_id=intent_id,
             symbol=symbol,
@@ -226,6 +251,10 @@ class DebateBot(BaseBot):
         if (intent.metadata or {}).get("manual"):
             return          # operator order: CommandBot supplies the verdict; RiskBot still applies hard limits
         passed, reasons = self._check_risk_pre_conditions(intent)
+        if passed and getattr(self.risk_bot, "venue_gap", None) is not None:
+            gap = await self.risk_bot.venue_gap_reason(intent)
+            if gap:
+                passed, reasons = False, [gap]
         if not passed:
             self.debates_evaluated_count += 1
             self.fallbacks_count += 1
@@ -262,4 +291,5 @@ class DebateBot(BaseBot):
             "timeout_seconds": self.timeout_seconds,
             "skipped_busy": self.skipped_busy_count,
             "meta_answered": self.meta_answered_count,
+            "chart_digests": self.digests_added,
         }

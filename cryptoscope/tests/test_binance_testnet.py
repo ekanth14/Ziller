@@ -161,6 +161,7 @@ def test_execution_bot_testnet_order_flow_and_exchange_stop_loss():
 
             bot.binance_client.get_symbol_info = symbol_info
             bot.binance_client.create_order = mock_create_order
+            bot.binance_client.get_quote = lambda symbol: {"last": 65000.0, "bid": 65000.0, "ask": 65000.0}
 
             # Cache TradeIntent
             intent = TradeIntent(
@@ -290,6 +291,7 @@ def test_execution_bot_testnet_rejection_fails_closed():
 
             bot.binance_client.get_symbol_info = symbol_info
             bot.binance_client.create_order = mock_reject
+            bot.binance_client.get_quote = lambda symbol: {"last": 65000.0, "bid": 65000.0, "ask": 65000.0}
 
             intent = TradeIntent(
                 intent_id="intent_t2",

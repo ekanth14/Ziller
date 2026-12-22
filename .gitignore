@@ -73,3 +73,10 @@ ocaml/risk_gate/_build/
 
 # Generated run outputs (backtests, research runs) - regenerated locally, never committed
 reports/
+
+# desktop app build output (desktop_app/build.ps1)
+dist/
+desktop_app/root.txt
+
+# Rust build output (rust/build.py)
+rust/target/

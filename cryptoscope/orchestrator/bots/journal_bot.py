@@ -150,6 +150,16 @@ class JournalBot(BaseBot):
                     errors TEXT
                 );
             """)
+            # The dashboard's LIVE page reads the newest row per coin from these tables every few seconds; without
+            # an index each read scanned the whole table (21k signals: ~0.4 s per refresh for 25 coins).
+            conn.executescript("""
+                CREATE INDEX IF NOT EXISTS ix_signals_symbol_ts ON signals(symbol, timestamp);
+                CREATE INDEX IF NOT EXISTS ix_debates_symbol_ts ON debates(symbol, timestamp);
+                CREATE INDEX IF NOT EXISTS ix_risk_symbol_ts ON risk_decisions(symbol, timestamp);
+                CREATE INDEX IF NOT EXISTS ix_meta_symbol_ts ON meta_labels(symbol, timestamp);
+                CREATE INDEX IF NOT EXISTS ix_fills_symbol_ts ON fills(symbol, timestamp);
+                CREATE INDEX IF NOT EXISTS ix_closed_symbol_ts ON positions_closed(symbol, timestamp);
+            """)
             conn.commit()
         finally:
             conn.close()

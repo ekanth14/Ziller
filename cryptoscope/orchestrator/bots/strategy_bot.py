@@ -2,7 +2,7 @@
 
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from cryptoscope.orchestrator.base_bot import BaseBot
 from cryptoscope.orchestrator.event_bus import EventBus
@@ -60,6 +60,10 @@ class StrategyBot(BaseBot):
         self._last_proposal: Dict[str, tuple] = {}
         self.suppressed_shorts = 0
         self.suppressed_repeats = 0
+        # symbol -> reason a new long is pointless right now (coin already held, exit-only); set by the engine
+        self.entry_block: Optional[Callable[[str], Optional[str]]] = None
+        self.suppressed_held = 0
+        self.shadow_signals = 0      # signals marked shadow (QuantBot by default): journaled, never proposed
         self.is_paused: bool = False
         self.pause_reason: str = ""
         self.latest_prices: Dict[str, float] = {}
@@ -103,6 +107,11 @@ class StrategyBot(BaseBot):
         if sig.direction not in {"BUY", "SELL"}:
             return
 
+        # A shadow source (no measured edge yet) is journaled by the JournalBot for evaluation, never traded.
+        if (sig.indicators or {}).get("shadow"):
+            self.shadow_signals += 1
+            return
+
         if sig.confidence < self.min_confidence:
             return
 
@@ -111,6 +120,17 @@ class StrategyBot(BaseBot):
         if self.spot_only and sig.direction == "SELL":
             self.suppressed_shorts += 1
             return
+
+        # One position per coin: an entry the risk bot must refuse is not proposed (it would still cost a debate).
+        if sig.direction == "BUY" and self.entry_block is not None:
+            try:
+                why = self.entry_block(sig.symbol)
+            except Exception:
+                why = None
+            if why:
+                self.suppressed_held += 1
+                logger.debug("[%s] No entry for %s: %s", self.name, sig.symbol, why)
+                return
 
         now = time.time()
         last_time = self.last_signal_time.get(sig.symbol, 0.0)
@@ -230,5 +250,9 @@ class StrategyBot(BaseBot):
         return {
             "is_paused": self.is_paused,
             "pause_reason": self.pause_reason,
-            "proposed_intents_count": self.proposed_intents_count
+            "proposed_intents_count": self.proposed_intents_count,
+            "suppressed_held": self.suppressed_held,
+            "shadow_signals": self.shadow_signals,
+            "suppressed_repeats": self.suppressed_repeats,
+            "suppressed_shorts": self.suppressed_shorts,
         }

@@ -173,8 +173,8 @@ def test_debate_model_prefers_configured_then_installed(monkeypatch):
     monkeypatch.setenv("OLLAMA_DEBATE_MODEL", "my-model")               # configured but not installed: replaced
     assert consensus.resolve_debate_model() == "laya-quant:latest"
     monkeypatch.delenv("OLLAMA_DEBATE_MODEL")
-    monkeypatch.setenv("OLLAMA_MODEL", "gemma4:12b")                    # the .env value on this machine
-    assert consensus.resolve_debate_model() == "gemma4-quant:12b"
+    monkeypatch.setenv("OLLAMA_MODEL", "gemma4:12b")                    # the .env value on this machine: retired,
+    assert consensus.resolve_debate_model() == "laya-quant:latest"      # asks for qwen3:8b; not in this fixture
 
     def down(*a, **k):
         raise OSError("ollama down")

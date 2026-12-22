@@ -28,9 +28,23 @@ ENGINES: Dict[str, Dict[str, Any]] = {
     "tensortrade": {"packages": ["tensortrade==1.0.4", "stable-baselines3==2.9.2", "gymnasium==1.4.0"],
                     "probe": "import tensortrade.env.default, stable_baselines3",
                     "title": "TensorTrade + PPO reinforcement learning"},
-    # Amazon Chronos-Bolt (Hugging Face amazon/chronos-bolt-small, Apache-2.0): zero-shot forecasts, CPU torch
-    "chronos": {"packages": ["chronos-forecasting==2.3.2", "torch==2.15.0"], "probe": "from chronos import BaseChronosPipeline",
-                "title": "Chronos-Bolt time-series foundation model (Hugging Face)"},
+    # Amazon Chronos-Bolt (amazon/chronos-bolt-small) and Google TimesFM 2.5 (google/timesfm-2.5-200m-pytorch), both
+    # Apache-2.0 weights from Hugging Face: zero-shot forecasts on CPU torch. They share numpy / torch / safetensors /
+    # huggingface_hub, so one environment holds both. (TimesFM 3.0 weights are non-commercial only: not used.)
+    "chronos": {"packages": ["chronos-forecasting==2.3.2", "timesfm==3.0.2", "torch==2.15.0"],
+                "probe": "from chronos import BaseChronosPipeline; from timesfm import TimesFM_2p5_200M_torch",
+                "title": "Chronos-Bolt + TimesFM time-series foundation models (Hugging Face)"},
+    # Kronos (shiyu-coder/Kronos, MIT; weights NeoQuasar/Kronos-* on Hugging Face, MIT): a K-line foundation model
+    # over OHLCV. The repo is not a pip package, so setup() unpacks its model/ folder at a pinned commit into
+    # <env>/kronos_src; pins follow the repo's requirements.txt.
+    "kronos": {"packages": ["torch==2.15.0", "numpy", "pandas==2.2.2", "einops==0.8.1", "huggingface_hub==0.33.1",
+                            "safetensors==0.6.2", "tqdm==4.67.1"],
+               "sources": [{"url": "https://codeload.github.com/shiyu-coder/Kronos/zip/"
+                                   "67b630e67f6a18c9e9be918d9b4337c960db1e9a",
+                            "member": "model", "into": "kronos_src"}],
+               "probe": "import sys, os; sys.path.insert(0, os.path.join(sys.prefix, 'kronos_src')); "
+                        "from model import Kronos, KronosTokenizer, KronosPredictor",
+               "title": "Kronos K-line foundation model (GitHub shiyu-coder/Kronos + Hugging Face weights)"},
 }
 HF_HOME = ROOT / "work" / "engines" / "hf"      # model weights stay inside the project (git-ignored)
 # never handed to a worker: exchange keys, Telegram, the sidecar token
@@ -117,17 +131,54 @@ def run(name: str, worker: str, payload: Dict[str, Any], timeout: float = 600.0,
     return result
 
 
+def unpack_source(src: Dict[str, str], env: Path, log: Callable[[str], None] = print,
+                  fetch: Optional[Callable[[str], bytes]] = None) -> Path:
+    """Download a GitHub zip at a pinned commit and copy one folder of it to <env>/<into>/<member>. Only that
+    folder is kept; paths are checked so an archive cannot write outside the target (zip-slip)."""
+    import io
+    import zipfile
+    from urllib.request import Request, urlopen
+    if not src["url"].startswith("https://codeload.github.com/"):
+        raise EngineError("sources must be pinned GitHub archives")
+    if fetch is None:
+        def fetch(url: str) -> bytes:
+            with urlopen(Request(url, headers={"User-Agent": "ZILLERS-engines/1.0"}), timeout=120) as r:  # noqa: S310
+                return r.read()
+    data = fetch(src["url"])
+    target = (env / src["into"]).resolve()
+    dest = target / src["member"]
+    shutil.rmtree(dest, ignore_errors=True)
+    n = 0
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for info in z.infolist():
+            parts = info.filename.split("/", 1)          # "<repo>-<sha>/model/kronos.py"
+            if len(parts) < 2 or not parts[1].startswith(src["member"] + "/") or info.is_dir():
+                continue
+            out = (target / parts[1]).resolve()
+            if target not in out.parents:
+                raise EngineError(f"Unsafe path in archive: {info.filename}")
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(z.read(info))
+            n += 1
+    if not n:
+        raise EngineError(f"{src['member']}/ not found in {src['url']}")
+    log(f"unpacked {n} files to {dest}")
+    return dest
+
+
 def setup(name: str, python: str = "3.12", log: Callable[[str], None] = print) -> bool:
     """Create work/environments/<name> with uv (pip fallback) and install the pinned packages."""
     spec = ENGINES[name]
     env = ENV_ROOT / name
     uv = shutil.which("uv")
     if uv:
-        subprocess.run([uv, "venv", "-q", "--python", python, str(env)], check=True)
+        subprocess.run([uv, "venv", "-q", "--allow-existing", "--python", python, str(env)], check=True)
         subprocess.run([uv, "pip", "install", "-q", "--python", str(python_for(name)), *spec["packages"]], check=True)
     else:
         subprocess.run([sys.executable, "-m", "venv", str(env)], check=True)
         subprocess.run([str(python_for(name)), "-m", "pip", "install", "-q", *spec["packages"]], check=True)
+    for src in spec.get("sources", []):
+        unpack_source(src, env, log)
     ok = subprocess.run([str(python_for(name)), "-c", spec["probe"]], env=child_env(), capture_output=True).returncode == 0
     log(f"{name}: {'ready' if ok else 'installed, but its compiled parts do not load here'}")
     return ok

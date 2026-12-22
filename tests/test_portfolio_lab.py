@@ -61,7 +61,8 @@ def test_run_lab_reports_every_mix_and_validates_inputs():
          "ETH": _series([50 * (1 + 0.2 * math.sin(i / 7)) for i in range(n)])}
     r = run_portfolio_lab(c, "monthly", 0.1, 10)
     assert r["status"] == "OK" and r["days"] == n
-    assert [x["mix"] for x in r["results"]] == ["equal", "inverse_vol", "trend", "hold_mix", "btc_only"]
+    assert [x["mix"] for x in r["results"]] == ["equal", "inverse_vol", "hrp", "erc", "vol_target", "trend", "hold_mix",
+                                            "btc_only"]
     for x in r["results"]:
         assert x["max_drawdown"] <= 0 and len(x["curve"]) == len(r["times"])
     assert run_portfolio_lab({"BTC": _series([1.0] * 50)})["status"] == "INSUFFICIENT_DATA"

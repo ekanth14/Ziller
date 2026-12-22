@@ -73,6 +73,12 @@
   <section class="panel wide"><div class="ph"><span><i class="dot"></i> <b>MARKET DATA DELAY</b> <em>live feeds in this server</em></span></div><div class="tbl-wrap"><table id="feeds" class="tbl"></table></div><div class="tbl-wrap"><table id="ticks" class="tbl" style="margin-top:8px"></table></div></section>
   <section class="panel"><div class="ph"><span><i class="dot"></i> <b>AI SYSTEMS</b></span></div><div id="ai" class="kv"></div><p class="note">The desk runs SMC + Laya, the hedge-fund committee and THX-02 on every refresh; Ollama is used as an explainer only.</p></section>
 
+  <section class="panel full" id="llm-router">
+    <div class="ph"><span><i class="dot"></i> <b>LLM ROUTER</b> <em>cloud providers + local Ollama · budgets per UTC day · keys in .env (presence only)</em></span><span id="llm-routes" class="muted"></span></div>
+    <div class="tbl-wrap"><table id="llm-providers" class="tbl"></table></div>
+    <p class="note">Debate route tries each configured cloud provider, then local Ollama; any failure or skipped budget moves to the next step, and no answer at all fails closed (REJECT). Models can only veto or approve what the risk gates already allow.</p>
+  </section>
+
   <section class="panel full" id="protections">
     <div class="ph"><span><i class="dot"></i> <b>PROTECTIONS</b> <em>cooldown · stop-loss guard · low-profit pairs · closed-trade drawdown (fleet)</em></span><span id="prot-state" class="muted"></span></div>
     <div class="tbl-wrap"><table id="prot" class="tbl"></table></div>
@@ -118,5 +124,6 @@
   </form>
 </dialog>
 <script src="/system.js"></script>
+<script src="/cmdbar.js"></script>
 </body>
 </html>

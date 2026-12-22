@@ -1,1 +1,13 @@
-{"version":"0.0.1","configurations":[{"name":"dashboard","runtimeExecutable":".venv/Scripts/python.exe","runtimeArgs":["-m","cryptoscope.dashboard","--port","8900"],"port":8900}]}
+{"version":"0.0.1","configurations":[
+  {"name":"dashboard","runtimeExecutable":".venv/Scripts/python.exe","runtimeArgs":["-m","cryptoscope.dashboard","--port","8900"],"port":8900},
+  {"name":"zillers-crypto-preview","runtimeExecutable":".venv/Scripts/python.exe","runtimeArgs":["-m","cryptoscope.dashboard","--port","8920"],
+   "port":8920,"autoPort":false,"env":{"ZILLERS_DISCOVERY_SCHEDULER":"0","ZILLERS_PRICE_ALERTS":"0"}},
+  {"name":"zillers-crypto-check","runtimeExecutable":".venv/Scripts/python.exe","runtimeArgs":["-m","cryptoscope.dashboard","--port","8921"],
+   "port":8921,"autoPort":false,"env":{"ZILLERS_DISCOVERY_SCHEDULER":"0","ZILLERS_PRICE_ALERTS":"0","ZILLERS_LEARNING":"0","ZILLERS_PAPER_BOTS":"0"}},
+  {"name":"zillers-india-preview",
+   "runtimeExecutable":"C:/Users/Ekanth's laptop/Desktop/my projects/stock market analyzer/work/india-venv/Scripts/python.exe",
+   "runtimeArgs":["-m","india_terminal","--port","8902"],"port":8902,"autoPort":false,
+   "env":{"PYTHONPATH":"C:/Users/Ekanth's laptop/Desktop/my projects/stock market analyzer",
+          "INDIA_RUNTIME":"C:/Users/Ekanth's laptop/Desktop/my projects/stock market analyzer/work/runtime-preview",
+          "INDIA_UNIVERSE_SCHEDULER":"0"}}
+]}

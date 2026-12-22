@@ -15,6 +15,8 @@ With nothing promoted (today's state), the bot stays idle and says so in its hea
 Short-term strategies promoted on faster bars than the fleet's (1m / 5m scalpers, searched daily by the learning
 agent) are evaluated by this bot's own loop: after each such bar closes it fetches the last 300 closed bars from
 Binance and emits the same kind of BUY Signal (timeframe = that interval). They still pass every downstream gate.
+Strategies promoted on slower bars (30m / 1h / 4h / 1d, found by the interval scout, desk/interval_scout.py) are
+evaluated the same way, once per closed bar of their own interval.
 """
 from __future__ import annotations
 
@@ -33,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 class LabSignalBot(BaseBot):
     FAST = {"1m": 60, "5m": 300}
+    SLOW = {"30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400}
+    OWN_LOOP = {**FAST, **SLOW}                  # intervals evaluated by this bot's loop, not by MarketUpdate
 
     def __init__(self, bus: EventBus, name: str = "lab_signal_bot", interval: str = "15m",
                  promoted_path: Optional[Path] = None, min_bars: int = 60, fetch=None, poll_s: float = 5.0):
@@ -82,16 +86,16 @@ class LabSignalBot(BaseBot):
             await asyncio.sleep(self.poll_s)
 
     async def poll_fast(self, now: Optional[float] = None) -> int:
-        """Evaluate strategies promoted on 1m / 5m bars once per closed bar. Returns signals emitted."""
+        """Evaluate strategies promoted on 1m / 5m / 30m / 1h / 4h / 1d bars once per closed bar. Returns signals emitted."""
         self._reload()
         now = time.time() if now is None else now
         before = self.signals_emitted
         groups: Dict[tuple, List[Dict[str, Any]]] = {}
         for p in self._promoted:
-            if p.get("interval") in self.FAST and p.get("interval") != self.interval:
+            if p.get("interval") in self.OWN_LOOP and p.get("interval") != self.interval:
                 groups.setdefault((p["symbol"], p["interval"]), []).append(p)
         for (sym, iv), promos in groups.items():
-            step = self.FAST[iv]
+            step = self.OWN_LOOP[iv]
             closed_at = int(now // step) * step
             if self._fast_checked.get((sym, iv), 0) >= closed_at or now - closed_at < 2:
                 continue
@@ -140,8 +144,9 @@ class LabSignalBot(BaseBot):
 
     def get_health_details(self) -> Dict[str, Any]:
         self._reload()
-        mine = [p for p in self._promoted if p.get("interval") == self.interval or p.get("interval") in self.FAST]
-        return {"interval": self.interval, "fast_intervals": list(self.FAST), "promoted_total": len(self._promoted),
+        mine = [p for p in self._promoted if p.get("interval") == self.interval or p.get("interval") in self.OWN_LOOP]
+        return {"interval": self.interval, "fast_intervals": list(self.FAST), "slow_intervals": list(self.SLOW),
+                "promoted_total": len(self._promoted),
                 "promoted_for_interval": [f"{p['symbol']}:{p['strategy']}" if p.get('interval') == self.interval
                                           else f"{p['symbol']}:{p['interval']}:{p['strategy']}" for p in mine],
                 "signals_emitted": self.signals_emitted, "errors": self.errors,

@@ -91,6 +91,18 @@
     <div id="risk-line" class="risk-line"></div>
     <div class="ph sub"><span><b>3</b> market structure</span><span class="muted"><a href="#" id="lab-link">open in Strategy Lab →</a></span></div>
     <div id="mstruct" class="mstruct"></div>
+    <div class="ph sub"><span><b>4</b> price alerts</span><span class="muted" id="al-meta">Telegram · notification only</span></div>
+    <form id="al-form" class="al-form" autocomplete="off">
+      <select id="al-dir" aria-label="Direction"><option value="above">above ▲</option><option value="below">below ▼</option></select>
+      <input id="al-level" type="number" step="any" min="0" placeholder="price" aria-label="Alert price" required>
+      <input id="al-note" maxlength="80" placeholder="note (optional)" aria-label="Note">
+      <button class="btn" id="al-add">ADD</button>
+    </form>
+    <div class="tbl-wrap"><table id="al-tbl" class="tbl"></table></div>
+    <div class="ph sub"><span><b>5</b> chart digest · what the AI debate reads</span><span class="muted" id="dg-meta">15m · closed bars</span></div>
+    <div id="dg-text" class="muted" style="font-size:11.5px;line-height:1.5;padding:4px 2px"></div>
+    <div class="ph sub"><span><b>6</b> day plan · fleet coins</span><span class="muted" id="dp-meta">UTC day · describes, never trades</span></div>
+    <div class="tbl-wrap"><table id="dp-tbl" class="tbl"></table></div>
   </section>
 </main>
 
@@ -108,6 +120,9 @@
 
 <script src="/assets/lightweight-charts.standalone.production.js"></script>
 <script src="/desk.js"></script>
+<script src="/desk-alerts.js"></script>
+<script src="/desk-plan.js"></script>
 <script src="/macro.js"></script>
+<script src="/cmdbar.js"></script>
 </body>
 </html>

@@ -9,7 +9,8 @@ password re-entry). Every command is audited in the queue table with its outcome
 - CLOSE {symbol}: close the position at market now.
 - MODIFY {symbol, stop, target}: move a PAPER position's stop / target (TESTNET stops live on the exchange).
 - PAUSE / RESUME: stop / restart NEW bot entries; exits keep running.
-- ADD_SYMBOLS / REMOVE_SYMBOLS {symbols}: change the coins the fleet watches and trades, live.
+- ADD_SYMBOLS / REMOVE_SYMBOLS {symbols}: change the coins the fleet watches and trades, live. A removed coin that is
+  still held stays watched, exit-only (no new entries), and leaves the list once its position is closed.
 - TV_SIGNAL {action, symbol, strategy, stop_pct, target_pct}: a TradingView alert (desk/tradingview.py). A buy becomes
   an ordinary trade idea "tradingview:<strategy>" that goes through the debate, analysts, controller and risk limits
   like any bot idea (it is NOT marked manual); a close only closes a position the same TradingView strategy opened.
@@ -22,7 +23,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from cryptoscope.orchestrator.base_bot import BaseBot
 from cryptoscope.orchestrator.commands import CommandQueue
@@ -46,6 +47,11 @@ class CommandBot(BaseBot):
         self.awaiting: Dict[str, tuple] = {}            # intent_id -> (command id, submitted_at)
         self.awaiting_timeout: Dict[str, float] = {}     # intent_id -> seconds to wait (TV ideas wait for the debate)
         self.handled = 0
+        # supervisor.get_system_health (set by the engine): written to fleet_health.json for the dashboard
+        self.health_source: Optional[Callable[[], Dict[str, Any]]] = None
+        self.health_file = self.control_file.with_name("fleet_health.json")
+        self.health_every = 5.0
+        self._health_at = 0.0
         self.subscribe(RiskDecision)
         self.subscribe(Fill)
         self.subscribe(DebateResult)
@@ -59,6 +65,11 @@ class CommandBot(BaseBot):
                 for cmd in await asyncio.to_thread(self.queue.pending):
                     await self.handle(cmd)
                 self._expire_waiting()
+                if self.drop_closed_exit_only():
+                    self._write_control()
+                if time.time() - self._health_at >= self.health_every:
+                    self._health_at = time.time()
+                    self._write_health()
             except Exception as exc:
                 logger.error("[%s] command loop error: %s", self.name, exc)
             await asyncio.sleep(self.poll_seconds)
@@ -209,6 +220,8 @@ class CommandBot(BaseBot):
     async def _add_symbols(self, p, cmd):
         added = [s for s in p["symbols"] if s not in self.data_bot.symbols]
         self.data_bot.symbols.extend(added)
+        for s in p["symbols"]:                           # re-added: tradable again, not just exit-managed
+            self._exit_only().discard(s)
         return f"Now trading {len(self.data_bot.symbols)} coins" + (f" (+{', '.join(added)})" if added else "")
 
     async def _remove_symbols(self, p, cmd):
@@ -216,14 +229,32 @@ class CommandBot(BaseBot):
         for s in p["symbols"]:
             if s in self.data_bot.symbols and s not in held:
                 self.data_bot.symbols.remove(s)
+        self._exit_only().update(held)                   # watched for its exit only, dropped once flat
         return (f"Now trading {len(self.data_bot.symbols)} coins" +
                 (f"; kept {', '.join(held)} until its open position closes" if held else ""))
+
+    def _exit_only(self) -> set:
+        if not isinstance(getattr(self.data_bot, "exit_only", None), set):
+            self.data_bot.exit_only = set()
+        return self.data_bot.exit_only
+
+    def drop_closed_exit_only(self) -> list:
+        """Exit-only coins whose position has closed leave the watch list (they were dropped from the coin list)."""
+        gone = [s for s in list(self._exit_only()) if s not in self.execution_bot.active_positions]
+        for s in gone:
+            self._exit_only().discard(s)
+            if s in self.data_bot.symbols:
+                self.data_bot.symbols.remove(s)
+        if gone:
+            logger.info("[%s] %s closed; no longer watched (exit-only coin)", self.name, ", ".join(gone))
+        return gone
 
     # ------------------------------------------------------------------ state for the dashboard
     def _write_control(self) -> None:
         state = {"paused": bool(self.strategy_bot.is_paused), "pause_reason": getattr(self.strategy_bot, "pause_reason", ""),
-                 "symbols": list(self.data_bot.symbols), "mode": self.execution_bot.mode, "updated_at": time.time(),
-                 "pid": os.getpid()}
+                 "symbols": list(self.data_bot.symbols), "exit_only": sorted(self._exit_only()),
+                 "mode": self.execution_bot.mode, "updated_at": time.time(), "pid": os.getpid(),
+                 "run_id": os.environ.get("ZILLERS_FLEET_RUN_ID", "")}
         try:
             self.control_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.control_file.with_suffix(".tmp")
@@ -232,8 +263,48 @@ class CommandBot(BaseBot):
         except OSError:
             pass
 
+    def _write_health(self) -> None:
+        """Every bot's status, heartbeat age, events and errors, for the LIVE page's workflow strip (no secrets: only
+        counters and short state labels; nothing from .env is in any bot's health details)."""
+        if self.health_source is None:
+            return
+        try:
+            report = self.health_source()
+            now = time.time()
+            bots = {}
+            for name, h in (report.get("bots") or {}).items():
+                status = h.get("status")
+                bots[name] = {"status": getattr(status, "value", str(status)),
+                              "heartbeat_age_s": round(now - float(h.get("last_heartbeat") or now), 1),
+                              "events": h.get("events_processed", 0), "errors": h.get("error_count", 0),
+                              "details": _small(h.get("details") or {})}
+            state = {"pid": os.getpid(), "run_id": os.environ.get("ZILLERS_FLEET_RUN_ID", ""),
+                     "mode": self.execution_bot.mode, "updated_at": now,
+                     "status": report.get("status"), "uptime_s": report.get("uptime_seconds"), "bots": bots,
+                     "restarts": report.get("restarts") or {}}
+            tmp = self.health_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(state, default=str), encoding="utf-8")
+            os.replace(tmp, self.health_file)
+        except Exception as exc:                          # health reporting never disturbs trading
+            logger.debug("[%s] health export failed: %s", self.name, exc)
+
     def get_health_details(self) -> Dict[str, Any]:
         return {"handled": self.handled, "awaiting": len(self.awaiting)}
+
+
+def _small(details: Dict[str, Any]) -> Dict[str, Any]:
+    """Numbers, booleans, short strings and short lists only (per-symbol maps are summarised by their size)."""
+    out: Dict[str, Any] = {}
+    for k, v in details.items():
+        if isinstance(v, (bool, int, float)):
+            out[k] = v
+        elif isinstance(v, str):
+            out[k] = v[:80]
+        elif isinstance(v, (list, tuple, set)):
+            out[k] = [str(x)[:24] for x in list(v)[:40]] if len(v) <= 40 else len(v)
+        elif isinstance(v, dict):
+            out[k] = len(v)
+    return out
 
 
 class CommandError(Exception):

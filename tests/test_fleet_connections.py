@@ -60,7 +60,8 @@ def test_lab_bot_emits_only_for_matching_symbol_interval_on_fresh_entry(tmp_path
     flips["v"] = [0] * 248 + [1, 1]                                                            # already long: no entry
     c2 = c + [dict(c[-1], open_time=c[-1]["open_time"] + 900_000)]
     assert _run_lab_bot(bot, MarketUpdate(symbol="ADAUSDT", price=1.0, candles=c2)) == []
-    assert bot.get_health_details()["promoted_for_interval"] == ["ADAUSDT:ema_cross"]
+    # the 1d promotion is traded by the bot's own loop once per closed daily bar (interval scout), never on 15m updates
+    assert bot.get_health_details()["promoted_for_interval"] == ["ADAUSDT:ema_cross", "XRPUSDT:1d:ema_cross"]
 
 
 def test_library_strategies_are_lab_candidates_without_lookahead():

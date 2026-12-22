@@ -87,6 +87,7 @@ def make_bot(tmp_path):
     bot=ExecutionBot(EventBus(),mode='TESTNET',db_path=str(tmp_path/'execution.db'))
     bot.binance_client=MagicMock()
     bot.binance_client.get_symbol_info.side_effect=symbol_info
+    bot.binance_client.get_quote.return_value=dict(last=100.,bid=100.,ask=100.)
     return bot
 
 

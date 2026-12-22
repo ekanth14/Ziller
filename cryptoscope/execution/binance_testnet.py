@@ -271,6 +271,11 @@ class BinanceTestnetClient:
         res = self._request("GET", "/api/v3/ticker/price", params={"symbol": symbol.upper()})
         return float(res["price"])
 
+    def get_quote(self, symbol: str) -> Dict[str, float]:
+        """Last trade, best bid and best ask of a symbol (public data)."""
+        res = self._request("GET", "/api/v3/ticker/24hr", params={"symbol": symbol.upper()})
+        return {"last": float(res["lastPrice"]), "bid": float(res["bidPrice"]), "ask": float(res["askPrice"])}
+
     def create_order(
         self,
         symbol: str,

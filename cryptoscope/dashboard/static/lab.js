@@ -83,7 +83,7 @@ function render() {
       `<td class="num">${r.calmar == null ? '—' : r.calmar.toFixed(2)}</td><td class="num">${r.trades}</td><td class="num">${r.win_rate == null ? '—' : Math.round(r.win_rate * 100) + '%'}</td>` +
       `<td class="num">${r.profit_factor == null ? '—' : r.profit_factor.toFixed(2)}</td><td class="num">${Math.round(r.exposure * 100)}%</td>` +
       `<td class="num ${cls(r.in_sample_return)}">${pct(r.in_sample_return)}</td><td class="num ${cls(r.out_of_sample_return)}">${pct(r.out_of_sample_return)}</td>` +
-      `<td class="num ${r.significant ? 'up' : ''}">${r.p_value == null ? '—' : r.p_value.toFixed(3) + (r.significant ? ' ✓' : '')}</td>` + `<td class="num ${r.psr != null && r.psr >= 0.95 ? 'up' : ''}">${r.psr == null ? '—' : Math.round(r.psr * 100) + '%'}</td>` +
+      `<td class="num ${r.significant ? 'up' : ''}">${r.p_value == null ? '—' : (r.p_value < 0.001 ? '<0.001' : r.p_value.toFixed(3)) + (r.significant ? ' ✓' : '')}</td>` + `<td class="num ${r.psr != null && r.psr >= 0.95 ? 'up' : ''}">${r.psr == null ? '—' : Math.round(r.psr * 100) + '%'}</td>` +
       `<td class="num">${r.sqn == null ? '—' : r.sqn.toFixed(2)}</td>` + gateCells(r.gate) + '</tr>').join('');
   $('method').textContent = d.method;
   renderCatalog(d.catalog);
@@ -147,7 +147,7 @@ async function run() {
   $('rot-run').disabled = true;
   $('rot-kpis').textContent = 'Downloading daily history and running…';
   try {
-    const r = await fetch(`/api/lab/rotation?k=${$('rot-k').value}&n=${$('rot-n').value}&weighting=${$('rot-w').value}`);
+    const r = await fetch(`/api/lab/rotation?k=${$('rot-k').value}&n=${$('rot-n').value}&weighting=${$('rot-w').value}&selection=${$('rot-sel').value}`);
     const d = await r.json();
     if (d.status !== 'OK') throw new Error(d.error || d.status);
     const f = d.full, o = d.oos, m = d.oos_metrics || {}, c = d.checks;
@@ -190,6 +190,7 @@ $('ml-run').addEventListener('click', async () => {
   $('ml-run').disabled = true; $('ml-out').textContent = 'Training walk-forward models…';
   try {
     const q = new URLSearchParams({symbol: $('symbol').value.trim().toUpperCase(), interval: $('interval').value, strategy: $('ml-strat').value});
+    if ($('ml-win').value) q.set('window', $('ml-win').value);
     const d = await fetch('/api/lab/metalabel?' + q).then(r => r.json());
     if (d.status === 'INSUFFICIENT_DATA') {
       $('ml-out').innerHTML = `<span class="dn">Not enough trades:</span> ${esc(d.label)} produced ${d.trades} bracket trades on these candles; at least ${d.needed} are needed to train and test. Try a shorter interval or a more active strategy.`;
@@ -200,7 +201,10 @@ $('ml-run').addEventListener('click', async () => {
       $('ml-out').innerHTML = `<b>${esc(d.label)}</b> · model ${esc(d.model)} · out-of-sample AUC ${d.auc == null ? '—' : d.auc.toFixed(3)} (0.5 = coin flip)<br>` +
         `All entries: ${a.trades} trades, win ${a.win_rate == null ? '—' : Math.round(a.win_rate * 100) + '%'}, avg <b class="${cls(a.expectancy)}">${pct(a.expectancy)}</b> · ` +
         `Model takes: ${t.trades}, avg <b class="${cls(t.expectancy)}">${pct(t.expectancy)}</b> · Model skips: ${s.trades}, avg <span class="${cls(s.expectancy)}">${pct(s.expectancy)}</span><br>` +
-        `<b class="${d.verdict.startsWith('Filter improves') ? 'up' : 'dn'}">${esc(d.verdict)}</b> <span class="muted">Bracket: target ${pct(d.bracket.target)}, stop ${pct(d.bracket.stop)}, ${d.bracket.horizon_bars} bars.</span>`;
+        `<b class="${d.verdict.startsWith('Filter improves') ? 'up' : 'dn'}">${esc(d.verdict)}</b> <span class="muted">Bracket: target ${pct(d.bracket.target)}, stop ${pct(d.bracket.stop)}, ${d.bracket.horizon_bars} bars.</span><br>` +
+        `<span class="muted">FreqAI outlier check (Dissimilarity Index &gt; ${d.di_threshold}): ${d.oos_outliers.trades} unfamiliar-market trades, avg ` +
+        `<span class="${cls(d.oos_outliers.expectancy)}">${pct(d.oos_outliers.expectancy)}</span> · model takes without them: ${d.oos_taken_inliers.trades}, avg ` +
+        `<span class="${cls(d.oos_taken_inliers.expectancy)}">${pct(d.oos_taken_inliers.expectancy)}</span> · training window: ${d.train_window ? 'last ' + d.train_window + ' trades' : 'all past trades'} — ${esc(d.di_verdict)}</span>`;
     }
   } catch (e) { $('ml-out').innerHTML = `<span class="dn">Unavailable: ${esc(e.message)}</span>`; }
   $('ml-run').disabled = false;
@@ -249,6 +253,12 @@ function render() {
     kv('P/L RATIO', num(r.profit_loss_ratio)), kv('LEAN EXPECTANCY', num(r.lean_expectancy), cls(r.lean_expectancy)),
     kv('AVG MAE / MFE', `${pct(r.avg_mae, 2)} / ${pct(r.avg_mfe, 2)}`), kv('STREAK W / L', `${r.max_consecutive_wins ?? '—'} / ${r.max_consecutive_losses ?? '—'}`),
     kv('BEST / WORST', `${pct(r.largest_win)} / ${pct(r.largest_loss)}`), kv('SQN', num(r.sqn)),
+    kv('LO-ADJ. SHARPE', num(r.lo_sharpe)), kv('STERLING', num(r.sterling)), kv('BURKE', num(r.burke)),
+    kv('MARTIN', num(r.martin)), kv('PAIN INDEX', pct(r.pain_index, 2)), kv('KAPPA-3', num(r.kappa3)),
+    kv('RACHEV', num(r.rachev)), kv('COMMON SENSE', num(r.common_sense)), kv('RECOVERY FACTOR', num(r.recovery_factor)),
+    kv('CF VaR 95', pct(r.cornish_fisher_var95 == null ? null : -r.cornish_fisher_var95, 2), 'dn'),
+    kv('TAIL INDEX (HILL)', num(r.hill_tail_alpha)), kv('EWMA VOL', pct(r.ewma_vol, 0)),
+    kv('ENTROPY', num(r.entropy)), kv('PAYOFF RATIO', num(r.payoff_ratio)), kv('CPC INDEX', num(r.cpc_index)),
   ].join('');
   const rep = r.report || {};
   // monthly heatmap: years x months

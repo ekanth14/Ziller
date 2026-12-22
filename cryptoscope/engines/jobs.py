@@ -170,16 +170,46 @@ def market_selection(maker_fee_bps: float = 10.0, gamma: float = 0.1, tau_s: flo
             "worth_quoting": [r["symbol"] for r in rows if r["edge_bps"] > 0]}
 
 
+CHRONOS = "amazon/chronos-bolt-small"
+TIMESFM = "google/timesfm-2.5-200m-pytorch"
+KRONOS = "NeoQuasar/Kronos-small"
+KRONOS_MODELS = (KRONOS, "NeoQuasar/Kronos-mini")
+FORECAST_MODELS = (CHRONOS, "amazon/chronos-bolt-tiny", "amazon/chronos-bolt-base", TIMESFM) + KRONOS_MODELS
+
+
+def forecast_engine(model: str) -> str:
+    """Which environment runs a forecast model: Kronos has its own (pinned repo source), the rest share chronos."""
+    return "kronos" if model in KRONOS_MODELS else "chronos"
+
+
 def chronos_forecast(c: Candles, interval: str, horizon: int = 6, fee_bps: float = 10.0, symbol: str = "",
-                     model: str = "amazon/chronos-bolt-small", progress: Progress = lambda _t: None) -> Dict[str, Any]:
-    """Chronos-Bolt (Hugging Face) zero-shot forecasts of the close `horizon` bars ahead, judged on the last 30 % of
-    bars by rolling origin. Chronos-Bolt was released in Nov 2024, so 2026 bars cannot be in its training data."""
+                     model: str = CHRONOS, progress: Progress = lambda _t: None) -> Dict[str, Any]:
+    """Zero-shot forecasts of the close `horizon` bars ahead from a Hugging Face foundation model (Chronos-Bolt by
+    default, or TimesFM 2.5), judged on the last 30 % of bars by rolling origin. Chronos-Bolt was released in Nov 2024
+    and TimesFM 2.5 in Sep 2025, so 2026 bars cannot be in either model's training data."""
     if interval not in STEP:
         raise ValueError("Unsupported interval")
+    if model not in FORECAST_MODELS:
+        raise ValueError(f"model must be one of {', '.join(FORECAST_MODELS)}")
     horizon = int(max(1, min(horizon, 48)))
-    out = runner.run("chronos", "chronos_forecast.py", {"candles": list(c), "interval": interval, "horizon": horizon,
-                                                        "context": 512, "eval_share": 0.3, "max_origins": 300,
-                                                        "fee_bps": fee_bps, "model": model},
-                     timeout=1800, progress=progress)
+    engine = forecast_engine(model)
+    # Kronos samples paths autoregressively (8 draws per origin), so it judges fewer origins in the same time
+    out = runner.run(engine, "chronos_forecast.py", {"candles": list(c), "interval": interval, "horizon": horizon,
+                                                     "context": 512, "eval_share": 0.3,
+                                                     "max_origins": 120 if engine == "kronos" else 300,
+                                                     "samples": 8, "fee_bps": fee_bps, "model": model},
+                     timeout=3600 if engine == "kronos" else 1800, progress=progress)
     out.update(symbol=symbol, interval=interval, fee_bps=fee_bps)
     return out
+
+
+def kronos_forecast(c: Candles, interval: str, horizon: int = 6, fee_bps: float = 10.0, symbol: str = "",
+                    model: str = KRONOS, progress: Progress = lambda _t: None) -> Dict[str, Any]:
+    """Kronos (K-line foundation model, MIT) through the same rolling-origin report as chronos_forecast."""
+    return chronos_forecast(c, interval, horizon, fee_bps, symbol, model=model, progress=progress)
+
+
+def timesfm_forecast(c: Candles, interval: str, horizon: int = 6, fee_bps: float = 10.0, symbol: str = "",
+                     progress: Progress = lambda _t: None) -> Dict[str, Any]:
+    """Google TimesFM 2.5 (200M, Apache-2.0) through the same rolling-origin report as chronos_forecast."""
+    return chronos_forecast(c, interval, horizon, fee_bps, symbol, model=TIMESFM, progress=progress)

@@ -236,3 +236,39 @@ def test_estimate_garch11_parameters():
     assert "long_run_vol" in params
     assert 0.0 < params["persistence"] < 1.0
     assert params["omega"] > 0.0
+
+
+def _simulate_garch(omega, alpha, beta, n, seed):
+    rng = np.random.default_rng(seed)
+    sigma2, out = omega / (1.0 - alpha - beta), []
+    for _ in range(n):
+        r = rng.standard_normal() * math.sqrt(sigma2)
+        out.append(r)
+        sigma2 = omega + alpha * r * r + beta * sigma2
+    return out
+
+
+@pytest.mark.parametrize("omega,alpha,beta,seed", [(2e-5, 0.10, 0.85, 1), (5e-5, 0.12, 0.82, 2), (1e-4, 0.05, 0.60, 3)])
+def test_estimate_garch11_parameters_recovers_known_values(omega, alpha, beta, seed):
+    params = estimate_garch11_parameters(_simulate_garch(omega, alpha, beta, 3000, seed))
+    assert abs(params["alpha"] - alpha) < 0.05
+    assert abs(params["beta"] - beta) < 0.10
+    true_lr = math.sqrt(omega / (1.0 - alpha - beta))
+    assert params["long_run_vol"] == pytest.approx(true_lr, rel=0.15)
+
+
+def test_estimate_garch11_parameters_does_not_score_a_return_with_itself():
+    # With look-ahead (sigma2_t including r_t^2) the fit runs to the largest alpha and a vanishing omega,
+    # whatever the data. Independent returns must instead give little ARCH effect and the right volatility.
+    rng = np.random.default_rng(0)
+    params = estimate_garch11_parameters(list(rng.standard_normal(2000) * 0.03))
+    assert params["alpha"] < 0.05
+    assert params["long_run_vol"] == pytest.approx(0.03, rel=0.1)
+
+    # The fit does not depend on units: the same returns in percent give the same alpha/beta, 100x the vol.
+    returns = _simulate_garch(2e-5, 0.10, 0.85, 1500, 7)
+    base = estimate_garch11_parameters(returns)
+    pct = estimate_garch11_parameters([r * 100 for r in returns])
+    assert pct["alpha"] == pytest.approx(base["alpha"], abs=1e-3)
+    assert pct["beta"] == pytest.approx(base["beta"], abs=1e-3)
+    assert pct["long_run_vol"] == pytest.approx(100 * base["long_run_vol"], rel=1e-3)

@@ -7,6 +7,11 @@ The dashboard deliberately runs without Telegram credentials in its environment.
 module in a short-lived subprocess that reads TELEGRAM_BOT_TOKEN / TELEGRAM_OWNER_CHAT_ID from the
 environment or the project .env, sends one message to the owner chat, and prints a JSON status.
 The token is never printed, logged or returned.
+
+ntfy (Bloomberg ALRT idea, https://ntfy.sh): when NTFY_TOPIC is set (environment or .env), every message is also
+pushed to that topic as plain text, so alerts reach a phone with no Telegram. NTFY_SERVER defaults to https://ntfy.sh;
+set it to a self-hosted server to keep messages private. Anyone who knows a topic name on the public server can read
+it: pick a long random topic. Not set = no ntfy traffic at all.
 """
 from __future__ import annotations
 
@@ -23,7 +28,7 @@ from urllib.request import Request
 from cryptoscope.telegram.net import urlopen   # IPv4 to api.telegram.org: see telegram/net.py
 
 ROOT = Path(__file__).resolve().parents[2]
-KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_CHAT_ID")
+KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_CHAT_ID", "NTFY_TOPIC", "NTFY_SERVER")
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -46,12 +51,49 @@ def configured(env_file: Path = ROOT / ".env") -> dict:
     cfg = read_config(env_file)
     chat_ok = cfg["TELEGRAM_OWNER_CHAT_ID"].lstrip("-").isdigit()
     return {"token_set": bool(cfg["TELEGRAM_BOT_TOKEN"]), "owner_chat_set": chat_ok,
-            "configured": bool(cfg["TELEGRAM_BOT_TOKEN"]) and chat_ok}
+            "configured": bool(cfg["TELEGRAM_BOT_TOKEN"]) and chat_ok, "ntfy_set": bool(ntfy_topic(cfg))}
+
+
+def ntfy_topic(cfg: dict) -> str:
+    import re
+    t = (cfg.get("NTFY_TOPIC") or "").strip()
+    return t if re.fullmatch(r"[A-Za-z0-9_-]{6,64}", t) else ""
+
+
+def send_ntfy(text: str, cfg: dict, timeout: float = 10.0) -> dict:
+    """Push `text` (HTML tags stripped) to the configured ntfy topic. Never raises; the topic is not returned."""
+    import re
+    from urllib.request import urlopen as _plain_urlopen
+    topic = ntfy_topic(cfg)
+    if not topic:
+        return {"ok": False, "error": "ntfy is not configured (NTFY_TOPIC in .env)"}
+    server = (cfg.get("NTFY_SERVER") or "https://ntfy.sh").strip().rstrip("/")
+    if not server.startswith("https://"):
+        return {"ok": False, "error": "NTFY_SERVER must be an https:// URL"}
+    plain = re.sub(r"<[^>]+>", "", text)
+    title = plain.splitlines()[0][:80] if plain else "ZILLERS"
+    req = Request(f"{server}/{topic}", data=plain.encode("utf-8")[:4000],
+                  headers={"Title": title.encode("ascii", "ignore").decode() or "ZILLERS", "Tags": "chart_with_upwards_trend"})
+    try:
+        with _plain_urlopen(req, timeout=timeout) as resp:  # noqa: S310 - operator-configured https server
+            return {"ok": 200 <= resp.status < 300}
+    except Exception as exc:
+        return {"ok": False, "error": type(exc).__name__}
 
 
 def send(text: str, cfg: dict | None = None, timeout: float = 10.0) -> dict:
     cfg = cfg or read_config()
-    if not cfg["TELEGRAM_BOT_TOKEN"] or not cfg["TELEGRAM_OWNER_CHAT_ID"].lstrip("-").isdigit():
+    if ntfy_topic(cfg):
+        pushed = send_ntfy(text, cfg, timeout)
+        out = _send_telegram(text, cfg, timeout)
+        out["ntfy"] = pushed
+        out["ok"] = bool(out.get("ok") or pushed.get("ok"))
+        return out
+    return _send_telegram(text, cfg, timeout)
+
+
+def _send_telegram(text: str, cfg: dict, timeout: float = 10.0) -> dict:
+    if not cfg.get("TELEGRAM_BOT_TOKEN") or not str(cfg.get("TELEGRAM_OWNER_CHAT_ID", "")).lstrip("-").isdigit():
         return {"ok": False, "error": "Telegram is not configured (TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_CHAT_ID in .env)"}
     body = urlencode({"chat_id": cfg["TELEGRAM_OWNER_CHAT_ID"], "text": text, "parse_mode": "HTML",
                       "disable_web_page_preview": "true"}).encode()

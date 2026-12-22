@@ -1,3 +1,4 @@
+import gzip
 import math
 import signal
 import sqlite3
@@ -8,6 +9,7 @@ import threading
 import uuid
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
 import json
 import re
 import logging
@@ -16,6 +18,7 @@ import sys
 from pathlib import Path
 import time
 from urllib.parse import parse_qs, urlsplit
+import urllib.request
 
 from cryptoscope.auth.security import (
     AccountLockoutManager,
@@ -120,12 +123,60 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     if not isinstance(kill_switch, PersistentKillSwitch):
         kill_switch = PersistentKillSwitch(kill_switch)
     laya_evaluator = laya_evaluator or LayaTier2Evaluator()
+    # Ollama is started with the dashboard (it used to start only with START ALL, so a plain restart left the debate,
+    # consensus and LLM panel without their model). Filled in by _boot_ollama below; shown on the System page.
+    ollama_boot = {"state": "not tried", "detail": None, "at": None}
+
+    def _ollama_why(available):
+        if available:
+            return None
+        if ollama_boot["state"] == "failed":
+            return "could not start it: " + str(ollama_boot["detail"])
+        if ollama_boot["state"] in ("skipped", "not tried"):
+            return (ollama_boot["detail"] or "not started yet") + "; START ALL starts it"
+        return "not answering at " + _ollama_host() + \
+            " (it was " + ollama_boot["state"] + " at start-up and has stopped since)"
+
+    _ollama_live = {"at": 0.0, "ok": False}
+
+    def _ollama_host():
+        """OLLAMA_HOST as a URL: Ollama itself accepts "127.0.0.1:11434", urllib needs the scheme."""
+        h = (os.environ.get("OLLAMA_HOST") or "http://127.0.0.1:11434").strip().rstrip("/")
+        return h if "://" in h else "http://" + h
+
+    def _ollama_answers():
+        """Live check, cached 15 s. The evaluator checks Ollama once when it loads, so after a later start (START ALL,
+        or the start-up launch below) it kept saying 'unavailable'."""
+        if time.time() - _ollama_live["at"] < 15:
+            return _ollama_live["ok"]
+        host = _ollama_host()
+        from cryptoscope.netprobe import local_down
+        ok = False
+        if not local_down(host):
+            try:
+                with urllib.request.urlopen(host.rstrip("/") + "/api/version", timeout=2) as _r:  # noqa: S310 - local
+                    ok = _r.status == 200
+            except Exception:  # noqa: BLE001
+                ok = False
+        _ollama_live.update(at=time.time(), ok=ok)
+        return ok
+
     def _ollama_status():
         st = laya_evaluator.get_status()
-        return {"status": "available" if st.get("ollama_available") else "unavailable", "model": st.get("ollama_model"),
+        ok = bool(st.get("ollama_available")) or _ollama_answers()
+        return {"status": "available" if ok else "unavailable", "model": st.get("ollama_model"),
+                "why": _ollama_why(ok), "boot": dict(ollama_boot),
                 "role": "explainer only (never votes)",
                 "laya": {"status": st.get("status"), "checkpoint_loaded": st.get("checkpoint_loaded"),
                          "evaluations": st.get("total_evaluations")}}
+
+    def _llm_router_status():
+        """Cloud LLM providers: key present (never its value), model, budgets and today's usage (cryptoscope/llm)."""
+        try:
+            from cryptoscope.llm import get_router
+            return get_router().status()
+        except Exception as exc:  # noqa: BLE001 - the System page must render without it
+            return {"error": type(exc).__name__, "providers": []}
 
     ai_allowed = lambda: not kill_switch.halted  # noqa: E731 - the durable latch gates every AI system
     # The fleet gets Ollama to itself while it runs: the panel cycling 5 models forces reloads that
@@ -141,7 +192,6 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     from cryptoscope.desk.cftc_positioning import CftcPositioning
     cftc_positioning = CftcPositioning()
 
-
     def _coin_meta():
         listing = coin_listings.get_top_listings(per_page=150, page=1)
         return {str(it.get("base_symbol") or "").upper(): it for it in listing.get("items", []) if it.get("base_symbol")}
@@ -149,7 +199,27 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     market_directory = MarketDirectory(meta_fetcher=_coin_meta)
 
     from cryptoscope.desk.paperbots import PaperBotManager
-    from cryptoscope.desk.feed import fetch_klines as _klines
+    from cryptoscope.desk.feed import fetch_klines as _fetch_klines_raw
+    _kline_cache: dict = {}
+    _kline_lock = threading.Lock()
+
+    def _klines(symbol, interval="1d", limit=700, timeout=8.0):
+        """fetch_klines with a 15 s memory: a Lab page fires several panels for the same coin at once (patterns,
+        digest, day plan...) and each fetched the same 1,000 candles again. 1 m candles are never cached (paper
+        bots decide on them), and callers get copies, so no caller can change another's candles."""
+        if interval == "1m":
+            return _fetch_klines_raw(symbol, interval, limit, timeout)
+        key, now = (symbol, interval, int(limit)), time.time()
+        with _kline_lock:
+            hit = _kline_cache.get(key)
+        if hit and now - hit[0] < 15:
+            return [dict(b) for b in hit[1]]
+        rows = _fetch_klines_raw(symbol, interval, limit, timeout)
+        with _kline_lock:
+            if len(_kline_cache) > 400:
+                _kline_cache.clear()
+            _kline_cache[key] = (now, rows)
+        return [dict(b) for b in rows]
     from cryptoscope.desk.scanner import _get as _public_get
 
     def _last_price(symbol):
@@ -158,9 +228,50 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     paper_bots = PaperBotManager(str(ROOT / "work" / "runtime" / "paperbots.db"),
                                  candles=lambda sym, n: _klines(sym, "1m", n), price=_last_price,
                                  gate=lambda: not kill_switch.halted, notify=fleet.notify)
-    paper_bots.ensure_running()
+    if os.environ.get("ZILLERS_PAPER_BOTS", "1") != "0":   # 0 for a second, look-only instance (no duplicate fills)
+        paper_bots.ensure_running()
+
+    from cryptoscope.desk.price_alerts import PriceAlerts
+    from cryptoscope.telegram.notify import send as _telegram_send
+    price_alerts = PriceAlerts(Path(os.environ.get("ZILLERS_PRICE_ALERTS_FILE") or ROOT / "work" / "runtime" / "price_alerts.json"),
+                               price=_last_price, notify=_telegram_send)
+    if os.environ.get("ZILLERS_PRICE_ALERTS", "1") != "0":
+        price_alerts.start()      # checks every 30 s; notification only, never an order
+
+    # Entry watchdog: alerts (log, Live page, Telegram / ntfy) when entries are stuck behind a switch or fault
+    from cryptoscope.execution.entry_watchdog import EntryWatchdog
+    from cryptoscope.execution.paper_capital import account_start as _watch_since
+    entry_watch = EntryWatchdog(ROOT / "work" / "runtime" / "trading_journal.db", fleet.status, notify=_telegram_send,
+                                since=_watch_since)
+    if os.environ.get("ZILLERS_ENTRY_WATCHDOG", "1") != "0":
+        entry_watch.start()       # every 5 min while the fleet runs; notification only, never changes a gate
+
+    # Learning agent: scores every past trade decision, learns veto / shrink-only lessons for RiskBot, hourly
+    from cryptoscope.learning.agent import LearningAgent
+    learning = LearningAgent(ROOT / "work" / "runtime", notify=_telegram_send,
+                             every_s=60 * float(os.environ.get("ZILLERS_LEARNING_EVERY_MIN", "60")))
+    if os.environ.get("ZILLERS_LEARNING", "1") != "0":
+        learning.start()          # first run 2 min after start-up
+
+    # finBERT scores new news headlines every 15 min in the chronos engine env (context for the news analyst)
+    from cryptoscope.agents.news_sentiment import FinbertNews
+    def _held_symbols():
+        """Coins with an open fleet position (read-only), for the finBERT negative-news heads-up."""
+        db = ROOT / "work" / "runtime" / "orchestrator_execution.db"
+        if not db.is_file():
+            return []
+        with sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=5) as conn:
+            return [r[0] for r in conn.execute("SELECT DISTINCT symbol FROM positions")]
+
+    finbert_news = FinbertNews(held=_held_symbols, notify=_telegram_send)
+    finbert_news.start()          # ZILLERS_FINBERT=0 = off; no-op when the chronos engine is not installed
+    # nightly Chronos / TimesFM / Kronos scoreboard on the same coins and windows (ZILLERS_FORECAST_BOARD=0 = off)
+    from cryptoscope.research.forecast_board import ForecastBoard
+    forecast_board = ForecastBoard(klines=lambda s, i, n: _klines(s, i, n))
+    forecast_board.start()
 
     from cryptoscope.desk.live_view import PriceCache, build_live
+    from cryptoscope.execution.paper_capital import account_start as _account_start
     live_prices = PriceCache()   # one batched Binance price request per second, shared by every viewer
     from cryptoscope.orchestrator.commands import CommandQueue
     from cryptoscope.trading_universe import filter_symbols
@@ -186,6 +297,9 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     if os.environ.get("ZILLERS_DISCOVERY_SCHEDULER", "1") != "0":
         discovery.scheduler()   # a run every 3 days (when enabled); first check 5 min after start-up
     _insight_cache = {}   # signal-source accuracy, 5 min
+    from cryptoscope.desk.lab_jobs import LabJobs
+    lab_jobs = LabJobs()  # bias check, parameter map and LEAN cross-check run in the background
+    plan_jobs = LabJobs(ttl=600.0)   # daily plan: fresher than research jobs, still cached between page polls
 
     def _fleet_positions_open():
         """Open positions held by the running fleet. PAPER and TESTNET share the database, so positions of the other
@@ -221,11 +335,30 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     from cryptoscope.agents.decision_models import SidecarManager
     decision_sidecar = SidecarManager()   # real THX-02 + Laya, in WSL on Windows; never imported in-process
 
+    from cryptoscope.providers.ollama_model import start_ollama as _start_ollama
+
+    def _boot_ollama():
+        host = _ollama_host()
+        if os.environ.get("ZILLERS_START_OLLAMA", "1") == "0":
+            ollama_boot.update(state="skipped", detail="not started with the dashboard (ZILLERS_START_OLLAMA=0)", at=time.time())
+            return
+        if kill_switch.halted:            # HALT unloads every Ollama model; starting it again is the operator's call
+            ollama_boot.update(state="skipped", detail="not started: the kill switch is on", at=time.time())
+            return
+        try:
+            started = _start_ollama(host, wait_s=120.0)     # a cold start took > 45 s on 14 Dec
+            ollama_boot.update(state="started" if started else "already running", detail=None, at=time.time())
+        except Exception as exc:  # noqa: BLE001 - not installed / did not come up: shown on the System page
+            ollama_boot.update(state="failed", detail=str(exc)[:200], at=time.time())
+    if os.environ.get("ZILLERS_START_OLLAMA", "1") == "0":
+        _boot_ollama()                    # only records why; nothing to wait for
+    else:
+        threading.Thread(target=_boot_ollama, name="ollama-boot", daemon=True).start()
     startup = StartupRunner(lambda mode: build_default_checks(
         mode, kill_switch=kill_switch, risk_governor=RiskGovernor(), fleet=fleet, autopilot=autopilot, scanner=scanner,
         paper_bots=paper_bots, llm_panel=llm_panel, laya_evaluator=laya_evaluator,
         klines=lambda s, i, n: _klines(s, i, n), telegram_status=_telegram_status,
-        decision_sidecar=decision_sidecar))
+        decision_sidecar=decision_sidecar, start_ollama=_start_ollama))
 
     def _feed_delays():
         out = {}
@@ -261,9 +394,20 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 pass
 
         def send(self, status, content, kind, download=None, cookies=None):
+            # gzip text and JSON over 2 KB when the browser accepts it: /api/lab was 1.7 MB per load, ~10x smaller
+            # zipped (matters on a phone over the tunnel). Downloads stay plain files.
+            zipped = (not download and len(content) >= 2048
+                      and kind.split(";")[0] in ("application/json", "text/html", "text/javascript", "text/css",
+                                                 "application/javascript", "text/plain", "image/svg+xml")
+                      and "gzip" in (self.headers.get("Accept-Encoding") or "").lower())
+            if zipped:
+                content = gzip.compress(content, compresslevel=5)
             self.send_response(status)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(content)))
+            if zipped:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
@@ -317,6 +461,38 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
             raw = self.rfile.read(content_length).decode("utf-8")
             return json.loads(raw)
 
+        def _tradingview_webhook(self, port):
+            """TradingView alert -> TV_SIGNAL command (paper idea through debate + risk). Authenticated by the shared
+            secret (only its SHA-256 is stored), not by a session: TradingView cannot sign in. desk/tradingview.py."""
+            from cryptoscope.desk import tradingview as tv
+            if (self.headers.get("Host") or "").lower() not in tv.allowed_hosts(port):
+                return self.json(403, {"error": "host not allowed"})
+            client_ip = extract_client_ip(dict(self.headers), self.client_address[0])
+            if not rate_limiter.is_allowed(client_ip, "/api/webhook/tradingview", limit=30):
+                return self.json(429, {"error": "rate limit"})
+            if not tv.configured():
+                return self.json(404, {"error": "webhook not enabled (python -m cryptoscope.desk.tradingview --new-secret)"})
+            try:
+                body = self._read_body_json(max_bytes=4096)
+            except Exception:
+                return self.json(400, {"error": "body must be a JSON alert message"})
+            if not isinstance(body, dict) or not tv.verify(body.get("secret")):
+                return self.json(401, {"error": "bad secret"})
+            try:
+                sig = tv.parse(body)
+            except (ValueError, TypeError) as err:
+                return self.json(400, {"error": str(err)})
+            if kill_switch.halted and sig["action"] == "buy":
+                return self.json(409, {"error": "emergency halt is engaged"})
+            if not fleet.status().get("running"):
+                return self.json(409, {"error": "the trading fleet is not running"})
+            if sig["action"] == "buy" and sig["symbol"] not in _tradable_symbols():
+                return self.json(400, {"error": f"{sig['symbol']} is not trading on Binance spot"})
+            if tv.is_duplicate(sig):
+                return self.json(200, {"status": "duplicate ignored"})
+            cid = command_queue.submit("TV_SIGNAL", sig, "tradingview:" + sig["strategy"])
+            return self.json(202, {"status": "queued as a paper trade idea", "command": cid})
+
         def do_GET(self):
             port = self.server.server_address[1]
             if self.headers.get("Host") not in {f"localhost:{port}", f"127.0.0.1:{port}"}:
@@ -360,9 +536,23 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 "/lab": ("lab.html", "text/html"),
                 "/lab.js": ("lab.js", "text/javascript"),
                 "/lab-discovery.js": ("lab-discovery.js", "text/javascript"),
+                "/lab-engines.js": ("lab-engines.js", "text/javascript"),
+                "/lab-verdict.js": ("lab-verdict.js", "text/javascript"),
+                "/lab-audit.js": ("lab-audit.js", "text/javascript"),
+                "/lab-tools.js": ("lab-tools.js", "text/javascript"),
+                "/desk-alerts.js": ("desk-alerts.js", "text/javascript"),
+                "/desk-plan.js": ("desk-plan.js", "text/javascript"),
+                "/lab-repos.js": ("lab-repos.js", "text/javascript"),
+                "/lab-signals.js": ("lab-signals.js", "text/javascript"),
                 "/macro.js": ("macro.js", "text/javascript"),
                 "/positioning.js": ("positioning.js", "text/javascript"),
                 "/portfolio-lab.js": ("portfolio-lab.js", "text/javascript"),
+                "/learning.js": ("learning.js", "text/javascript"),
+                "/controllers.js": ("controllers.js", "text/javascript"),
+                "/fund.js": ("fund.js", "text/javascript"),
+                "/cmdbar.js": ("cmdbar.js", "text/javascript"),
+                "/markets-terminal.js": ("markets-terminal.js", "text/javascript"),
+                "/pnl-risk.js": ("pnl-risk.js", "text/javascript"),
                 "/pnl": ("pnl.html", "text/html"),
                 "/pnl.js": ("pnl.js", "text/javascript"),
                 "/live": ("live.html", "text/html"),
@@ -434,7 +624,7 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 return self.json(200, symbol_directory.symbols())
             if url.path == "/api/system/metrics":
                 return self.json(200, {**system_monitor.snapshot(), "fleet": fleet.status(),
-                                       "ai": _ollama_status()})
+                                       "ai": _ollama_status(), "llm_router": _llm_router_status()})
             if url.path == "/api/fleet/status":
                 return self.json(200, fleet.status())
             if url.path == "/api/scanner":
@@ -452,10 +642,167 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
             if url.path == "/api/protections":
                 from cryptoscope.execution.protections import read_status
                 return self.json(200, read_status(str(ROOT / "work" / "runtime" / "protections.json")))
+            refresh = query.get("refresh", ["0"])[0] == "1"
+            if url.path == "/api/orderflow/footprint":
+                # footprint bars from Binance aggTrades (flowsurface idea): research display, background job
+                from cryptoscope.desk import footprint as _fp
+                sym = query.get("symbol", ["BTCUSDT"])[0].upper()
+                try:
+                    minutes, bar = float(query.get("minutes", ["30"])[0]), int(query.get("bar", ["60"])[0])
+                except ValueError:
+                    return self.json(400, {"error": "minutes and bar must be numbers"})
+                if not sym.isalnum() or not 5 <= len(sym) <= 20 or bar not in (15, 30, 60, 300, 900) or not 1 <= minutes <= 240:
+                    return self.json(400, {"error": "symbol, 1-240 minutes and a 15/30/60/300/900 s bar"})
+                return self.json(200, lab_jobs.get("footprint", (sym, minutes, bar), lambda p: _fp.footprint(
+                    sym, minutes, bar, progress=p), refresh=refresh))
+            if url.path == "/api/arb/scan":
+                # cross-exchange (ccxt, public) + Binance triangular loops, net of taker fees; research only
+                from cryptoscope.desk import arb_scanner as _arb
+                try:
+                    coins = _arb.coin_list(query.get("coins", [""])[0])
+                    venues = _arb.venue_list(query.get("venues", [""])[0])
+                except ValueError as err:
+                    return self.json(400, {"error": str(err)})
+                return self.json(200, lab_jobs.get("arb", (",".join(coins), ",".join(venues)), lambda p: _arb.scan(
+                    venues, coins, progress=p), refresh=refresh))
+            if url.path == "/api/fund/profile":
+                # fund-size profile: positions, order size, liquidity caps and cost bar fitted to the account's NAV
+                from cryptoscope.execution import fund_profile as _fp, paper_capital as _pcap
+                try:
+                    nav = float(query.get("nav", [""])[0] or _pcap.capital_usdt())
+                except ValueError:
+                    return self.json(400, {"error": "nav must be a number"})
+                if not 1 <= nav <= 1e9:
+                    return self.json(400, {"error": "nav must be between 1 and 1,000,000,000 USDT"})
+                syms = (list((fleet.status().get("symbols") or []))
+                        or sorted(_fp.load_market(ROOT / "work" / "runtime" / "fund_market.json"))
+                        or ["BTCUSDT", "ETHUSDT", "SOLUSDT"])
+                fee = 0.00075 if (_pcap.load() or {}).get("bnb_fee_discount") else 0.001
+                return self.json(200, plan_jobs.get("fund", (round(nav, 2), ",".join(syms)), lambda p: _fp.report(
+                    nav, syms, fee, path=ROOT / "work" / "runtime" / "fund_market.json", get=_fp._get_json), refresh=refresh))
+            if url.path == "/api/macro/rates":
+                # Bloomberg YCRV + FXIP: US Treasury par curve and USD exchange rates (official, keyless); context only
+                from cryptoscope.desk import macro_rates as _mr
+                return self.json(200, plan_jobs.get("rates", ("rates",), lambda p: _mr.snapshot(), refresh=refresh))
+            if url.path == "/api/markets/rrg":
+                # relative rotation graph vs BTC (StockCharts RRG idea): leading / weakening / lagging / improving
+                from cryptoscope.desk import rrg as _rrg
+                iv = query.get("interval", ["1d"])[0]
+                if iv not in ("4h", "1d", "1w"):
+                    return self.json(400, {"error": "Pick 4h, 1d or 1w"})
+                syms = list((fleet.status().get("symbols") or [])) or ["ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT"]
+                return self.json(200, lab_jobs.get("rrg", (iv, ",".join(syms)), lambda p: _rrg.build(
+                    _klines, syms, iv, progress=p), refresh=refresh))
+            if url.path == "/api/lab/lead-lag":
+                # does BTC move first? cross-correlation of returns at lags (Jane Street information propagation)
+                from cryptoscope.desk import lead_lag as _ll
+                iv = query.get("interval", ["5m"])[0]
+                if iv not in ("1m", "5m", "15m", "1h"):
+                    return self.json(400, {"error": "Pick 1m, 5m, 15m or 1h"})
+                syms = list((fleet.status().get("symbols") or [])) or ["ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT"]
+                return self.json(200, lab_jobs.get("leadlag", (iv, ",".join(syms)), lambda p: _ll.build(
+                    _klines, syms, iv, progress=p), refresh=refresh))
+            if url.path == "/api/pnl/markouts":
+                # adverse selection of the fleet's own entries: price 1 / 5 / 15 / 60 min after each fill
+                from cryptoscope.desk import markouts as _mo
+                from cryptoscope.learning.features import klines as _range
+                return self.json(200, lab_jobs.get("markouts", ("markouts",), lambda p: _mo.build(
+                    ROOT / "work" / "runtime" / "trading_journal.db", _range, since=_account_start() or 0.0, progress=p),
+                    refresh=refresh))
+            if url.path == "/api/pnl/port-risk":
+                # Bloomberg PORT / Riskfolio idea: volatility, VaR / CVaR, risk contributions of the open book
+                from cryptoscope.desk import port_risk as _pr
+                from cryptoscope.execution import paper_capital as _pcap
+                lv = build_live(ROOT / "work" / "runtime", fleet.status(), live_prices, since=_account_start())
+                book = {c["symbol"]: {"usd": float(c.get("value") or 0), "stop": (c.get("position") or {}).get("stop"),
+                                      "price": c.get("price")} for c in lv.get("coins", [])
+                        if c.get("position") and not c["position"].get("previous_account")}
+                nav = _pcap.capital_usdt() + float((lv.get("totals") or {}).get("net") or 0)
+                key = tuple(sorted((s, round(v["usd"], -1)) for s, v in book.items()))
+                return self.json(200, plan_jobs.get("port", key, lambda p: _pr.build(book, nav, _klines, progress=p),
+                                                    refresh=refresh))
+            if url.path == "/api/arb/history":
+                from cryptoscope.desk import arb_scanner as _arb
+                return self.json(200, _arb.history())
+            if url.path == "/api/agent/chart-digest":
+                # structured chart facts for AI agents (the debate gets the same one-line text)
+                from cryptoscope.agents.chart_digest import live as _digest, to_text
+                sym = query.get("symbol", ["BTCUSDT"])[0].upper()
+                iv = query.get("interval", ["15m"])[0]
+                if not sym.isalnum() or not 5 <= len(sym) <= 20:
+                    return self.json(400, {"error": "Invalid symbol"})
+                try:
+                    d = _digest(sym, iv, 300, fetch=_klines)
+                except ValueError as err:
+                    return self.json(400, {"error": str(err)})
+                except Exception as err:
+                    return self.json(503, {"status": "UNAVAILABLE", "error": type(err).__name__})
+                return self.json(200, {**d, "text": to_text(d), "method": __import__(
+                    "cryptoscope.agents.chart_digest", fromlist=["x"]).__doc__})
+            if url.path == "/api/lab/factor-agent":
+                # RD-Agent-style loop: local LLM proposes factors, out-of-sample rank IC + Bonferroni judges
+                from cryptoscope.research import factor_agent as _fa
+                iv = query.get("interval", ["1d"])[0]
+                try:
+                    rounds = int(query.get("rounds", ["2"])[0])
+                except ValueError:
+                    return self.json(400, {"error": "rounds must be a number"})
+                if iv not in ("1h", "4h", "1d") or not 1 <= rounds <= 5:
+                    return self.json(400, {"error": "Pick 1h, 4h or 1d and 1-5 rounds"})
+
+                def _fa_job(p):
+                    try:
+                        from cryptoscope.desk.strategy_discovery import ollama_ask
+                        # the running fleet gets Ollama to itself (debates time out behind other prompts)
+                        ok = _ollama_status().get("status") == "available" and not fleet.is_running()
+                        ask = ollama_ask(timeout=120) if ok else None
+                    except Exception:
+                        ask = None
+                    return _fa.run(_klines, iv, rounds=rounds, per_round=6, ask=ask, progress=p)
+                return self.json(200, lab_jobs.get("factor_agent", (iv, rounds), _fa_job, refresh=refresh))
+            if url.path == "/api/lab/forecast-board":
+                # nightly forecast-model scoreboard (research/forecast_board.py); ?run=1 starts tonight's run now
+                if query.get("run", ["0"])[0] == "1" and not forecast_board.run_async() \
+                        and not forecast_board.state["running"]:
+                    return self.json(503, {"error": "No forecast engine installed: python scripts/setup_engines.py chronos"})
+                return self.json(200, forecast_board.view())
+            if url.path == "/api/lab/factor-agent/ledger":
+                from cryptoscope.research import factor_agent as _fa
+                return self.json(200, {**_fa.summary(_fa.load_ledger()), "method": _fa.__doc__})
+            if url.path == "/api/desk/candle-patterns":
+                # TA-Lib-style candlestick patterns + whether each one has had an edge on this coin (desk/candle_patterns.py)
+                from cryptoscope.desk import candle_patterns as _cp
+                sym = query.get("symbol", ["BTCUSDT"])[0].upper()
+                iv = query.get("interval", ["1h"])[0]
+                if not sym.isalnum() or not 5 <= len(sym) <= 20 or iv not in ("5m", "15m", "1h", "4h", "1d"):
+                    return self.json(400, {"error": "symbol and interval 5m / 15m / 1h / 4h / 1d"})
+                try:
+                    hz = max(1, min(48, int(query.get("horizon", ["5"])[0])))
+                    fee = max(0.0, min(100.0, float(query.get("fee_bps", ["10"])[0])))
+                except ValueError:
+                    return self.json(400, {"error": "horizon and fee_bps must be numbers"})
+                try:
+                    return self.json(200, _cp.live(sym, iv, _klines, horizon=hz, fee_bps=fee))
+                except Exception as err:
+                    return self.json(503, {"status": "UNAVAILABLE", "error": type(err).__name__})
+            if url.path == "/api/desk/day-plan":
+                # day-trader-skill idea: levels, bias and stand-aside conditions per fleet coin, before trading
+                from cryptoscope.desk import day_plan as _dp
+                raw = query.get("symbols", [""])[0]
+                syms = [s.strip().upper() for s in raw.split(",") if s.strip()] if raw else \
+                    list((fleet.status().get("symbols") or [])) or ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
+                if len(syms) > 20 or any(not s.isalnum() or not 5 <= len(s) <= 20 for s in syms):
+                    return self.json(400, {"error": "1-20 symbols"})
+                return self.json(200, plan_jobs.get("dayplan", (",".join(syms),), lambda p: _dp.build(
+                    syms, _klines, ROOT / "work" / "runtime", progress=p), refresh=refresh))
             # Live Tradebot view: every coin the fleet trades, live marks, per-coin P&L
             if url.path == "/api/live":
-                return self.json(200, build_live(ROOT / "work" / "runtime", fleet.status(), live_prices,
-                                                 with_detail=(query.get("symbol", [None])[0] or None)))
+                out = build_live(ROOT / "work" / "runtime", fleet.status(), live_prices, since=_account_start(),
+                                 with_detail=(query.get("symbol", [None])[0] or None), health=fleet.health())
+                out["entry_watch"] = entry_watch.current()
+                return self.json(200, out)
+            if url.path == "/api/live/entry-watch":
+                return self.json(200, entry_watch.tick())
             if url.path == "/api/live/coins":
                 from cryptoscope.desk import fleet_coins
                 return self.json(200, {**fleet_coins.load(), "max_fleet_symbols": fleet_coins.max_fleet_symbols(),
@@ -492,7 +839,8 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 detail = query.get("symbol", [None])[0] or None
                 try:
                     for _ in range(3600):   # the browser reconnects after an hour; keeps threads from piling up
-                        payload = build_live(ROOT / "work" / "runtime", fleet.status(), live_prices, with_detail=detail)
+                        payload = build_live(ROOT / "work" / "runtime", fleet.status(), live_prices, since=_account_start(),
+                                             with_detail=detail, health=fleet.health())
                         self.wfile.write(("data: " + json.dumps(payload) + "\n\n").encode("utf-8"))
                         self.wfile.flush()
                         time.sleep(1.0)
@@ -526,8 +874,40 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                     bots_now = paper_bots.list()
                 except Exception:
                     bots_now = []
-                return self.json(200, {**build_pnl(ROOT / "work" / "runtime", bots_now, _mark),
+                from cryptoscope.execution.paper_capital import account_start, capital_usdt, load as _capital
+                return self.json(200, {**build_pnl(ROOT / "work" / "runtime", bots_now, _mark, start_nav=capital_usdt(),
+                                                   since=account_start()),
+                                       "paper_capital": _capital(),
                                        "halted": kill_switch.halted, "fleet": fleet.status()})
+            if url.path == "/api/news/sentiment":
+                # finBERT (ProsusAI/finbert) over the crypto-news RSS headlines: market-wide + one coin. Context only.
+                from cryptoscope.agents import news_sentiment as ns
+                sym = query.get("symbol", [""])[0].upper()
+                if sym and (not sym.isalnum() or not 5 <= len(sym) <= 20):
+                    return self.json(400, {"error": "Invalid symbol"})
+                if query.get("refresh", ["0"])[0] == "1" and not finbert_news.state["running"]:
+                    if not finbert_news.available():
+                        return self.json(503, {"error": "finBERT runs in the chronos engine: "
+                                                        "python scripts/setup_engines.py chronos"})
+                    threading.Thread(target=finbert_news.refresh, daemon=True).start()
+                out = {"market": ns.market_view(), "scorer": {**finbert_news.state, "available": finbert_news.available(),
+                                                              "enabled": os.environ.get("ZILLERS_FINBERT", "1") != "0"}}
+                if sym:
+                    out["coin"] = {"symbol": sym, **ns.coin_view(sym)}
+                return self.json(200, out)
+            if url.path == "/api/pnl/daily":
+                # Per-day trading outcome + the operator's (admin) sign-in / sign-out times. desk/pnl.py build_daily.
+                from cryptoscope.desk.pnl import build_daily
+                from cryptoscope.execution.paper_capital import account_start
+                tz = query.get("tz", ["IST"])[0].upper()
+                if tz not in {"IST", "UTC"}:
+                    return self.json(400, {"error": "tz must be IST or UTC"})
+                try:
+                    n = max(1, min(366, int(query.get("days", ["90"])[0])))
+                except ValueError:
+                    return self.json(400, {"error": "days must be a number"})
+                return self.json(200, build_daily(ROOT / "work" / "runtime", auth_store.sign_in_history(), tz=tz,
+                                                  since=account_start(), days=n))
             if url.path == "/api/bots":
                 return self.json(200, {"bots": paper_bots.list(), "halted": kill_switch.halted})
             if url.path.startswith("/api/bots/") and url.path.count("/") == 3:
@@ -547,8 +927,11 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 key = query.get("strategy", [""])[0]
                 if not sym.isalnum() or not 5 <= len(sym) <= 20 or not re.fullmatch(r"[a-z0-9_]{2,40}", key):
                     return self.json(400, {"error": "Invalid symbol or strategy"})
+                win = query.get("window", [""])[0]
+                if win and not (win.isdigit() and 20 <= int(win) <= 1000):
+                    return self.json(400, {"error": "window must be 20-1000 trades"})
                 try:
-                    return self.json(200, meta_label_report(_klines(sym, iv, 1000), key, iv))
+                    return self.json(200, meta_label_report(_klines(sym, iv, 1000), key, iv, train_window=int(win) if win else None))
                 except ValueError as err:
                     return self.json(400, {"error": str(err)})
                 except Exception as err:
@@ -563,14 +946,257 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                     return self.json(400, {"error": "need 1 <= k <= 10, 5 <= n <= 40, n >= 2k"})
                 try:
                     wt = query.get("weighting", ["equal"])[0]
-                    if wt not in {"equal", "inverse_vol", "score"}:
-                        return self.json(400, {"error": "weighting must be equal, inverse_vol or score"})
-                    res = run_rotation(n=n, k=k, weighting=wt)
+                    if wt not in {"equal", "inverse_vol", "score", "black_litterman"}:
+                        return self.json(400, {"error": "weighting must be equal, inverse_vol, score or black_litterman"})
+                    sel = query.get("selection", ["momentum"])[0]
+                    if sel not in {"momentum", "ml"}:
+                        return self.json(400, {"error": "selection must be momentum or ml"})
+                    res = run_rotation(n=n, k=k, weighting=wt, selection=sel)
                 except Exception as err:
                     return self.json(503, {"status": "UNAVAILABLE", "error": type(err).__name__})
                 return self.json(200 if res.get("status") == "OK" else 503, res)
             if url.path == "/api/lab/discovery":
                 return self.json(200, discovery.status())
+            if url.path == "/api/controllers":
+                from cryptoscope.execution.controllers import Controllers, known_strategies
+                return self.json(200, {"admin": (session or {}).get("role") == "admin",
+                                       "controllers": known_strategies(ROOT / "work" / "runtime",
+                                                                       Controllers(ROOT / "work" / "runtime" / "controllers.json"))})
+            if url.path == "/api/learning":
+                try:
+                    return self.json(200, learning.status())
+                except Exception as err:
+                    return self.json(503, {"status": "UNAVAILABLE", "error": type(err).__name__})
+            if url.path == "/api/alerts":
+                if (session or {}).get("role") != "admin":            # no session when signed out
+                    return self.json(200, {"admin": False, "active": [], "fired": []})
+                return self.json(200, {"admin": True, **price_alerts.list()})
+            if url.path == "/api/lab/intrabar":
+                # 1-minute replay of bars where a bracket touched both stop and target (Jesse idea; background job)
+                from cryptoscope.desk.intrabar import run_intrabar
+                from cryptoscope.desk.engine import INTERVALS as _IV
+                key = query.get("strategy", [""])[0]
+                sym = query.get("symbol", ["BTCUSDT"])[0].upper()
+                iv = query.get("interval", ["1d"])[0]
+                if not sym.isalnum() or not 5 <= len(sym) <= 20 or iv not in _IV or not re.fullmatch(r"[a-z0-9_]{2,40}", key):
+                    return self.json(400, {"error": "Invalid symbol, interval or strategy"})
+                return self.json(200, lab_jobs.get("intrabar", (sym, iv, key),
+                                                   lambda progress: run_intrabar(_klines(sym, iv, 1000), sym, key, iv, progress=progress)))
+            if url.path == "/api/lab/walkforward":
+                # walk-forward optimisation (freqtrade hyperopt / Jesse optimiser idea, out-of-sample only)
+                from cryptoscope.desk.walk_forward import run_walk_forward
+                from cryptoscope.desk.engine import INTERVALS as _IV
+                key = query.get("strategy", [""])[0]
+                sym = query.get("symbol", ["BTCUSDT"])[0].upper()
+                iv = query.get("interval", ["1d"])[0]
+                try:
+                    fee = float(query.get("fee_bps", ["10"])[0])
+                except ValueError:
+                    return self.json(400, {"error": "fee_bps must be a number"})
+                if (not sym.isalnum() or not 5 <= len(sym) <= 20 or iv not in _IV or not 0 <= fee <= 100
+                        or not re.fullmatch(r"[a-z0-9_]{2,40}", key)):
+                    return self.json(400, {"error": "Invalid symbol, interval, fee or strategy"})
+                try:
+                    return self.json(200, {**run_walk_forward(_klines(sym, iv, 1000), key, iv, fee), "symbol": sym})
+                except ValueError as err:
+                    return self.json(400, {"error": str(err)})
+                except Exception as err:
+                    return self.json(503, {"status": "UNAVAILABLE", "error": type(err).__name__})
+            if url.path == "/api/lab/params":
+                # parameter robustness map (backtesting.py optimize heatmap / vectorbt sweep ideas)
+                from cryptoscope.desk.param_map import available, run_map
+                from cryptoscope.desk.engine import INTERVALS as _IV
+                key = query.get("strategy", [""])[0]
+                if not key:
+                    return self.json(200, {"strategies": available()})
+                sym = query.get("symbol", ["BTCUSDT"])[0].upper()
+                iv = query.get("interval", ["1d"])[0]
+                try:
+                    fee = float(query.get("fee_bps", ["10"])[0])
+                except ValueError:
+                    return self.json(400, {"error": "fee_bps must be a number"})
+                if (not sym.isalnum() or not 5 <= len(sym) <= 20 or iv not in _IV or not 0 <= fee <= 100
+                        or not re.fullmatch(r"[a-z0-9_]{2,40}", key)):
+                    return self.json(400, {"error": "Invalid symbol, interval, fee or strategy"})
+                ck = ("params", sym, iv, key, fee)
+                hit = _lab_cache.get(ck)
+                if hit and time.time() - hit[0] < 600:
+                    return self.json(200, hit[1])
+                try:
+                    res = {**run_map(_klines(sym, iv, 1000), key, iv, fee), "symbol": sym}
+                except ValueError as err:
+                    return self.json(400, {"error": str(err)})
+                except Exception as err:
+                    return self.json(503, {"status": "UNAVAILABLE", "error": type(err).__name__})
+                _lab_cache[ck] = (time.time(), res)
+                return self.json(200, res)
+            if url.path == "/api/lab/lean":
+                # QuantConnect LEAN replays a Lab strategy's position changes with its own engine (background job)
+                from cryptoscope.desk import lean_crosscheck as lc
+                key = query.get("strategy", [""])[0]
+                if not key:
+                    return self.json(200, {"available": lc.lean_installed(), "intervals": sorted(lc.RESOLUTION)})
+                sym = query.get("symbol", ["BTCUSDT"])[0].upper()
+                iv = query.get("interval", ["1d"])[0]
+                try:
+                    fee = float(query.get("fee_bps", ["10"])[0])
+                except ValueError:
+                    return self.json(400, {"error": "fee_bps must be a number"})
+                if (not sym.isalnum() or not 5 <= len(sym) <= 20 or iv not in lc.RESOLUTION or not 0 <= fee <= 100
+                        or not re.fullmatch(r"[a-z0-9_]{2,40}", key)):
+                    return self.json(400, {"error": "LEAN cross-check needs a valid symbol, strategy and a 1h or 1d interval"})
+                return self.json(200, lab_jobs.get("lean", (sym, iv, key, fee),
+                                                   lambda progress: lc.run(_klines(sym, iv, 1000), sym, key, iv, fee,
+                                                                           progress=progress),
+                                                   refresh=query.get("refresh", ["0"])[0] == "1"))
+            if url.path == "/api/lab/engines":
+                # VectorBT / NautilusTrader / HftBacktest / TensorTrade, each in work/environments/<name>
+                from cryptoscope.engines import runner as _engines
+                return self.json(200, {"engines": _engines.status()})
+            if url.path == "/api/lab/engine":
+                # one research job per engine kind at a time (background job; the page polls this URL)
+                from cryptoscope.engines import jobs as ej
+                from cryptoscope.desk.engine import INTERVALS as _IV
+                kind = query.get("kind", [""])[0]
+                sym = query.get("symbol", ["BTCUSDT"])[0].upper()
+                iv = query.get("interval", ["1h"])[0]
+                key = query.get("strategy", [""])[0]
+                try:
+                    fee = float(query.get("fee_bps", ["10"])[0])
+                    seconds = float(query.get("seconds", ["300"])[0])
+                    steps = int(query.get("timesteps", ["20000"])[0])
+                except ValueError:
+                    return self.json(400, {"error": "fee_bps, seconds and timesteps must be numbers"})
+                refresh = query.get("refresh", ["0"])[0] == "1"
+                if not sym.isalnum() or not 5 <= len(sym) <= 20 or not 0 <= fee <= 100:
+                    return self.json(400, {"error": "Invalid symbol or fee"})
+                if kind in ("vectorbt", "nautilus", "rl") and (iv not in _IV or iv not in ej.STEP):
+                    return self.json(400, {"error": "Pick a 15m, 1h, 4h or 1d interval"})
+                if kind == "vectorbt":
+                    return self.json(200, lab_jobs.get("vbt", (sym, iv, fee), lambda p: {
+                        **ej.vbt_sweep(_klines(sym, iv, 1000), iv, fee, progress=p), "symbol": sym, "interval": iv},
+                        refresh=refresh))
+                if kind == "nautilus":
+                    if not re.fullmatch(r"[a-z0-9_@]{2,60}", key):
+                        return self.json(400, {"error": "Pick a strategy"})
+                    return self.json(200, lab_jobs.get("nautilus", (sym, iv, key, fee), lambda p: ej.nautilus_crosscheck(
+                        _klines(sym, iv, 1000), sym, key, iv, fee, progress=p), refresh=refresh))
+                if kind == "rl":
+                    return self.json(200, lab_jobs.get("rl", (sym, iv, fee, steps), lambda p: {
+                        **ej.rl_ppo(_klines(sym, iv, 1000), iv, fee, steps, sym, progress=p), "symbol": sym,
+                        "interval": iv}, refresh=refresh))
+                if kind == "mm":
+                    if not 30 <= seconds <= 1800:
+                        return self.json(400, {"error": "Record 30-1800 seconds"})
+                    return self.json(200, lab_jobs.get("mm", (sym, seconds, fee), lambda p: ej.market_making(
+                        sym, seconds, maker_fee_bps=fee, progress=p), refresh=refresh))
+                if kind == "select":
+                    return self.json(200, lab_jobs.get("mmsel", (fee,), lambda p: ej.market_selection(
+                        maker_fee_bps=fee, progress=p), refresh=refresh))
+                if kind == "chronos":
+                    if iv not in _IV or iv not in ej.STEP:
+                        return self.json(400, {"error": "Unsupported interval"})
+                    try:
+                        hz = int(query.get("horizon", ["6"])[0])
+                    except ValueError:
+                        return self.json(400, {"error": "horizon must be a number"})
+                    model = query.get("model", [ej.CHRONOS])[0]
+                    if model not in ej.FORECAST_MODELS:
+                        return self.json(400, {"error": "Unknown forecast model"})
+                    # a forecast finished in the last hour (here, before a restart, or by the nightly scoreboard)
+                    # is shown at once from work/runtime/forecast_cache.json instead of starting a 2-15 min job
+                    from cryptoscope.research import forecast_board as _fb
+                    ckey = _fb.cache_key(sym, iv, fee, max(1, min(hz, 48)), model)
+                    if not refresh:
+                        hit = _fb.cache_get(ckey)
+                        if hit:
+                            return self.json(200, hit)
+
+                    def _fc_job(p):
+                        res = ej.chronos_forecast(
+                            [b for b in _klines(sym, iv, 1000) if b["open_time"] + _IV[iv] <= time.time()], iv, hz,
+                            fee, sym, model=model, progress=p)
+                        _fb.cache_put(ckey, res)
+                        return res
+                    return self.json(200, lab_jobs.get("chronos", (sym, iv, fee, hz, model), _fc_job, refresh=refresh))
+                return self.json(400, {"error": "kind must be vectorbt, nautilus, rl, mm, select or chronos"})
+            if url.path == "/api/lab/verdict":
+                # trial ledger + nulls + clock gauntlet + deflated Sharpe over every trial (0xarchive-quant idea)
+                from cryptoscope.desk import verdict as _vd
+                from cryptoscope.desk.engine import INTERVALS as _IV
+                sym = query.get("symbol", ["BTCUSDT"])[0].upper()
+                iv = query.get("interval", ["1h"])[0]
+                key = query.get("strategy", [""])[0]
+                try:
+                    fee = float(query.get("fee_bps", ["10"])[0])
+                except ValueError:
+                    return self.json(400, {"error": "fee_bps must be a number"})
+                if not sym.isalnum() or not 5 <= len(sym) <= 20 or not 0 <= fee <= 100 or iv not in _vd.STEP:
+                    return self.json(400, {"error": "Invalid symbol, interval or fee"})
+                if not re.fullmatch(r"[a-z0-9_@]{2,60}", key):
+                    return self.json(400, {"error": "Pick a strategy"})
+                return self.json(200, lab_jobs.get("verdict", (sym, iv, key, fee), lambda p: _vd.run(
+                    sym, iv, key, fee, klines=_klines, progress=p), refresh=query.get("refresh", ["0"])[0] == "1"))
+            if url.path in {"/api/lab/audit", "/api/lab/audit/report"}:
+                # a client's trade-list audit started by POST /api/lab/audit; client data, so admin only
+                session = self._get_session()
+                if not session:
+                    return self.json(401, {"error": "Authentication required"})
+                if session.get("role") != "admin":
+                    return self.json(403, {"error": "Admin role required"})
+                ident = query.get("id", [""])[0]
+                found = lab_jobs.peek("audit", (ident,)) if re.fullmatch(r"[0-9a-f]{16}", ident) else None
+                if not found:
+                    return self.json(404, {"error": "This audit is not in memory any more; run it again"})
+                if url.path == "/api/lab/audit":
+                    return self.json(200, found)
+                if found.get("status") != "OK":
+                    return self.json(409, {"error": found.get("error") or "The audit is still running"})
+                from cryptoscope.desk import trade_audit as _ta
+                save = f"trade-audit-{found['symbol']}-{ident[:8]}.html" if query.get("download", ["0"])[0] == "1" else None
+                return self.send(200, _ta.report_html(found, found["label"], found["finished_at"]).encode("utf-8"),
+                                 "text/html; charset=utf-8", save)
+            if url.path == "/api/lab/trials":
+                from cryptoscope.desk import verdict as _vd
+                sym = query.get("symbol", [""])[0].upper()
+                if sym and (not sym.isalnum() or not 5 <= len(sym) <= 20):
+                    return self.json(400, {"error": "Invalid symbol"})
+                return self.json(200, _vd.ledger().summary(sym or None))
+            if url.path == "/api/lab/factors":
+                # cross-sectional rank IC / ICIR / decay of ~22 factors over the liquid universe (Hyper-Alpha-Arena, Qlib)
+                from cryptoscope.quant import factor_ic as _fic
+                iv = query.get("interval", ["1d"])[0]
+                try:
+                    top = int(query.get("top", ["40"])[0])
+                except ValueError:
+                    return self.json(400, {"error": "top must be a number"})
+                if iv not in ("4h", "1d") or not 15 <= top <= 60:
+                    return self.json(400, {"error": "Pick 4h or 1d and 15-60 coins"})
+                return self.json(200, lab_jobs.get("factors", (iv, top), lambda p: _fic.run(
+                    iv, top, 500, klines=_klines, progress=p), refresh=query.get("refresh", ["0"])[0] == "1"))
+            if url.path == "/api/catalog":
+                from cryptoscope.research.catalog import catalog, summary
+                return self.json(200, {"summary": summary(), "catalog": catalog()})
+            if url.path == "/api/lab/micro":
+                # microstructure / HFT lab: 15 s of live book + trades on Binance (research only, background job)
+                from cryptoscope.quant.microstructure import measure
+                sym = query.get("symbol", ["BTCUSDT"])[0].upper()
+                if not sym.isalnum() or not 5 <= len(sym) <= 20:
+                    return self.json(400, {"error": "Invalid symbol"})
+                return self.json(200, lab_jobs.get("micro", (sym,), lambda progress: measure(sym, 15, progress=progress),
+                                                   refresh=query.get("refresh", ["0"])[0] == "1"))
+            if url.path == "/api/lab/bias":
+                # freqtrade-style lookahead + startup (recursive) analysis of every Lab candidate; ~1 min, so a job
+                from cryptoscope.desk.bias_check import check_all
+                from cryptoscope.desk.engine import INTERVALS as _IV
+                sym = query.get("symbol", ["BTCUSDT"])[0].upper()
+                iv = query.get("interval", ["1d"])[0]
+                if not sym.isalnum() or not 5 <= len(sym) <= 20 or iv not in _IV:
+                    return self.json(400, {"error": "Invalid symbol or interval"})
+                return self.json(200, lab_jobs.get("bias", (sym, iv),
+                                                   lambda progress: {**check_all(_klines(sym, iv, 1000), progress=progress),
+                                                                     "symbol": sym, "interval": iv},
+                                                   refresh=query.get("refresh", ["0"])[0] == "1"))
             if url.path == "/api/lab":
                 sym = query.get("symbol", ["BTCUSDT"])[0].upper()
                 iv = query.get("interval", ["1d"])[0]
@@ -594,6 +1220,8 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                     candles = _klines(sym, iv, 1000)
                     result = {**run_lab(candles, iv, fee, slippage_bps=slip), "symbol": sym, "slippage_bps": slip}
                     record_promotions(result, sym)   # gate passes -> work/runtime/promoted_strategies.json
+                    from cryptoscope.desk.verdict import log_lab
+                    log_lab(sym, iv, candles, result)    # every strategy tried counts in the trial ledger
                 except ValueError as err:
                     return self.json(400, {"error": str(err)})
                 except Exception as err:
@@ -1124,6 +1752,8 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
 
         def do_POST(self):
             port = self.server.server_address[1]
+            if urlsplit(self.path).path == "/api/webhook/tradingview":
+                return self._tradingview_webhook(port)
             if self.headers.get("Host") not in {f"localhost:{port}", f"127.0.0.1:{port}"}:
                 return self.json(403, {"error": "Localhost access only"})
 
@@ -1131,7 +1761,7 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
             client_ip = extract_client_ip(dict(self.headers), self.client_address[0])
 
             try:
-                body = self._read_body_json()
+                body = self._read_body_json(2_097_152 if url.path == "/api/lab/audit" else 524_288)   # a trade list is long
             except PayloadTooLargeError as err:
                 return self.json(413, {"error": str(err)})
             except Exception:
@@ -1741,6 +2371,92 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
             # Scanner autopilot: scan all USDT pairs, trade the top 10 (BTC/ETH/SOL excluded), rescan every 4 h (admin + CSRF)
             # START ALL: test every LLM / decision model / safety system, then launch the bots (admin + CSRF)
             # ---------------- Strategy discovery (admin + CSRF): run now, auto every 3 days on/off, remove a rule
+            # ---------------- Strategy controllers (admin + CSRF): live per-strategy switch / budget / coins
+            if url.path == "/api/controllers":
+                if session.get("role") != "admin":
+                    return self.json(403, {"error": "Admin role required"})
+                from cryptoscope.execution.controllers import Controllers
+                try:
+                    out = Controllers(ROOT / "work" / "runtime" / "controllers.json").update(
+                        str(body.get("strategy", "")), dict(body.get("settings") or {}), session.get("email", "admin"))
+                except (ValueError, TypeError) as err:
+                    return self.json(400, {"error": str(err)})
+                return self.json(200, out)
+
+            # ---------------- Strategy verdict: seal a strategy / open its forward holdout once (admin + CSRF)
+            if url.path in {"/api/lab/verdict/seal", "/api/lab/verdict/open"}:
+                if session.get("role") != "admin":
+                    return self.json(403, {"error": "Admin role required"})
+                from cryptoscope.desk import verdict as _vd
+                sym = str(body.get("symbol", "")).upper()
+                iv = str(body.get("interval", ""))
+                key = str(body.get("strategy", ""))
+                try:
+                    fee = float(body.get("fee_bps", 10))
+                except (TypeError, ValueError):
+                    return self.json(400, {"error": "fee_bps must be a number"})
+                if (not sym.isalnum() or not 5 <= len(sym) <= 20 or iv not in _vd.STEP or not 0 <= fee <= 100
+                        or not re.fullmatch(r"[a-z0-9_@]{2,60}", key)):
+                    return self.json(400, {"error": "Invalid symbol, interval, strategy or fee"})
+                try:
+                    if url.path.endswith("/seal"):
+                        return self.json(200, _vd.seal(sym, iv, key, fee, klines=_klines))
+                    return self.json(200, _vd.open_holdout(sym, iv, key, klines=_klines))
+                except ValueError as err:
+                    return self.json(400, {"error": str(err)})
+                except Exception as err:
+                    return self.json(503, {"error": type(err).__name__})
+
+            # ---------------- Client trade audit: judge an uploaded trade list (admin + CSRF; kept in memory only)
+            if url.path == "/api/lab/audit":
+                if session.get("role") != "admin":
+                    return self.json(403, {"error": "Admin role required"})
+                from cryptoscope.desk import trade_audit as _ta
+                text, sym = body.get("csv"), str(body.get("symbol", "")).strip().upper()
+                label = " ".join(str(body.get("label") or "").split())[:80]
+                try:
+                    fee, tz = float(body.get("fee_bps", 10)), int(body.get("tz_minutes", 0))
+                    tried = None if body.get("variants") in (None, "") else int(body["variants"])
+                except (TypeError, ValueError):
+                    return self.json(400, {"error": "Cost, time zone and versions tried must be numbers"})
+                if not isinstance(text, str) or not re.fullmatch(r"[A-Z0-9]{5,20}", sym):
+                    return self.json(400, {"error": "Choose a CSV file and a Binance coin such as BTCUSDT"})
+                if not 0 <= fee <= 100 or abs(tz) > 840 or not (tried is None or 1 <= tried <= 1_000_000):
+                    return self.json(400, {"error": "Cost must be 0-100 bps and versions tried 1-1,000,000"})
+                try:
+                    _ta.parse_trades(text, sym, tz)                    # a bad file is refused here, with the reason
+                except ValueError as err:
+                    return self.json(400, {"error": str(err)})
+                ident = hashlib.sha256(json.dumps([text, sym, fee, tz, tried, label]).encode()).hexdigest()[:16]
+                job = lab_jobs.get("audit", (ident,), lambda p: {
+                    **_ta.run(text, sym, fee, tz, tried, progress=p), "label": label}, refresh=True)
+                if not job.get("same_request", True):
+                    return self.json(409, {"error": "Another audit is running; try again in a minute"})
+                return self.json(202, {"id": ident, "job": job["job"]})
+
+            # ---------------- Learning agent: run a review now (admin + CSRF)
+            if url.path == "/api/learning/run":
+                if session.get("role") != "admin":
+                    return self.json(403, {"error": "Admin role required"})
+                started = learning.start_now()
+                return self.json(202 if started else 409, {"started": started})
+
+            # ---------------- Price alerts (admin + CSRF): notification only, never an order
+            if url.path in {"/api/alerts/add", "/api/alerts/remove"}:
+                if session.get("role") != "admin":
+                    return self.json(403, {"error": "Admin role required"})
+                try:
+                    if url.path.endswith("/add"):
+                        return self.json(200, price_alerts.add(body.get("symbol", ""), str(body.get("direction", "")),
+                                                               body.get("level"), str(body.get("note", "")),
+                                                               session.get("email", "admin")))
+                except (ValueError, TypeError) as err:
+                    return self.json(400, {"error": str(err)})
+                aid = str(body.get("id", ""))
+                if not re.fullmatch(r"[0-9a-f]{8}", aid):
+                    return self.json(400, {"error": "Invalid alert id"})
+                return self.json(200, {"removed": aid}) if price_alerts.remove(aid) else self.json(404, {"error": "Alert not found"})
+
             if url.path in {"/api/lab/discovery/run", "/api/lab/discovery/schedule", "/api/lab/discovery/remove"}:
                 if session.get("role") != "admin":
                     return self.json(403, {"error": "Admin role required"})

@@ -64,6 +64,7 @@ function renderCcy() {
   $('fx').textContent = state.fx ? `₹${state.fx.rate.toFixed(2)}/USD` : 'INR rate unavailable';
 }
 
+{ const pre = new URLSearchParams(location.search).get('q'); if (pre && /^[A-Za-z0-9]{1,15}$/.test(pre)) $('q').value = pre.toUpperCase(); }  // command bar DES
 $('q').addEventListener('input', render);
 $('quote').addEventListener('change', render);
 $('view').addEventListener('change', render);

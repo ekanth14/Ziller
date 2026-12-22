@@ -72,6 +72,19 @@ class _Cache:
         return val
 
 
+def _base(symbol: str) -> str:
+    s = symbol.upper()
+    return s.removesuffix("USDT").removesuffix("B") if s.endswith("BUSDT") else s.removesuffix("USDT")
+
+
+def mentions(symbol: str, title: str) -> bool:
+    """Does a headline name the coin (ticker or project name, whole word)?"""
+    base = _base(symbol)
+    t = title.lower()
+    return any(re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", t)
+               for term in [base.lower()] + NAMES.get(base, []))
+
+
 def _words(text: str, words) -> List[str]:
     t = text.lower()
     return [w for w in words if re.search(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", t)]
@@ -103,13 +116,11 @@ class NewsAnalyst:
 
     def assess(self, symbol: str, now: Optional[float] = None) -> Dict[str, Any]:
         now = time.time() if now is None else now
-        base = symbol.upper().removesuffix("USDT").removesuffix("B") if symbol.upper().endswith("BUSDT") else symbol.upper().removesuffix("USDT")
-        terms = [base.lower()] + NAMES.get(base, [])
         news = self.headlines()
         if not news:
             return {"role": "news", "opinion": None, "detail": "no news feed reachable"}
         hits = [h for h in news if (h["time"] is None or now - h["time"] <= self.window_h * 3600)
-                and any(re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", h["title"].lower()) for t in terms)]
+                and mentions(symbol, h["title"])]
         severe = [h for h in hits if _words(h["title"], SEVERE)]
         score = sum(len(_words(h["title"], POSITIVE)) - len(_words(h["title"], NEGATIVE)) - 2 * len(_words(h["title"], SEVERE)) for h in hits)
         veto = None
@@ -118,7 +129,19 @@ class NewsAnalyst:
         elif len(hits) >= 2 and score <= -3:
             veto = f"NEWS_NEGATIVE: {len(hits)} headlines in {self.window_h:.0f} h, sentiment score {score}"
         return {"role": "news", "opinion": "veto" if veto else "no objection", "veto": veto, "headlines": len(hits),
-                "score": score, "examples": [h["title"][:120] for h in hits[:3]]}
+                "score": score, "examples": [h["title"][:120] for h in hits[:3]], "finbert": self._finbert(symbol, now)}
+
+    def _finbert(self, symbol: str, now: float) -> Optional[Dict[str, Any]]:
+        """finBERT's mean score of the same coin's headlines (agents/news_sentiment.py), read from disk: context
+        logged with the debate, not a veto. None when nothing has been scored."""
+        try:
+            from cryptoscope.agents.news_sentiment import coin_view
+            v = coin_view(symbol, now=now, window_h=self.window_h)
+        except Exception:
+            return None
+        if not v.get("headlines"):
+            return None
+        return {k: v[k] for k in ("headlines", "mean_score", "tone", "positive", "negative", "neutral")}
 
 
 class FundamentalAnalyst:

@@ -146,6 +146,9 @@ class MetaLabeler:
         url, token = self._endpoint()
         if not url:
             raise ConnectionError("decision-model sidecar is not running")
+        from cryptoscope.netprobe import local_down
+        if local_down(url):                     # a stale runtime file: fail in 0.3 s, not Windows' 2 s refusal
+            raise ConnectionRefusedError("decision-model sidecar is not running")
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url.rstrip("/") + path, data=data, method=method,
                                      headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})

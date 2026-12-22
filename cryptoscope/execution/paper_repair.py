@@ -14,10 +14,19 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
-def repair_paper_positions(execution_db: Path, journal_db: Path) -> List[Dict[str, Any]]:
+def _account_start():
+    try:
+        from cryptoscope.execution.paper_capital import account_start
+        return account_start()
+    except Exception:
+        return None
+
+
+def repair_paper_positions(execution_db: Path, journal_db: Path,
+                           account_since: Optional[float] = None) -> List[Dict[str, Any]]:
     execution_db, journal_db = Path(execution_db), Path(journal_db)
     if not execution_db.is_file() or not journal_db.is_file():
         return []
@@ -31,8 +40,14 @@ def repair_paper_positions(execution_db: Path, journal_db: Path) -> List[Dict[st
             last_close = jr.execute(
                 "SELECT max(t) FROM (SELECT max(timestamp) t FROM positions_closed WHERE symbol=? "
                 "UNION ALL SELECT max(timestamp) FROM fills WHERE symbol=? AND upper(side)='SELL')", (sym, sym)).fetchone()[0] or 0.0
+            # A position opened in the current paper account owns no buy from before it: the account reset of 6 Dec
+            # removed open positions with no SELL fill, and their old buys would otherwise be added to a new position.
+            since = account_since if account_since is not None else _account_start()
+            floor = last_close
+            if since and float(r["created_at"] or 0) >= since:
+                floor = max(floor, since - 1e-6)
             buys = jr.execute("SELECT quantity, fill_price FROM fills WHERE symbol=? AND upper(side)='BUY' AND timestamp>?",
-                              (sym, last_close)).fetchall()
+                              (sym, floor)).fetchall()
             qty = sum(float(q) for q, _ in buys)
             if qty <= float(r["quantity"]) * (1 + 1e-9):
                 continue

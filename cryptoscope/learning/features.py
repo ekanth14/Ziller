@@ -15,10 +15,10 @@ from typing import Any, Dict, List, Optional, Sequence
 
 Candles = Sequence[Dict[str, float]]
 HOSTS = ("https://api.binance.com", "https://data-api.binance.vision")
-SECONDS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+SECONDS = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400}
 
 FEATURES = ("strategy", "symbol", "profile", "hour_utc", "weekend", "vol", "trend15", "btc_regime", "move24h",
-            "rr", "debate", "meta")
+            "rr", "debate", "meta", "candle15", "news")
 
 
 def klines(symbol: str, interval: str, start: float, end: float, timeout: float = 8.0, pause: float = 0.1) -> List[Dict[str, float]]:
@@ -43,7 +43,8 @@ def klines(symbol: str, interval: str, start: float, end: float, timeout: float 
         if not rows:
             break
         out += [{"open_time": r[0] / 1000.0, "open": float(r[1]), "high": float(r[2]), "low": float(r[3]),
-                 "close": float(r[4]), "volume": float(r[5])} for r in rows]
+                 "close": float(r[4]), "volume": float(r[5]),
+                 **({"taker_buy_volume": float(r[9])} if len(r) > 9 else {})} for r in rows]   # field 9: taker buys
         cursor = rows[-1][0] + step * 1000
         if len(rows) < 1000:
             break
@@ -68,9 +69,12 @@ def resample(c1m: Candles, seconds: int) -> List[Dict[str, float]]:
 
 
 def _bar(g, seconds):
-    return {"open_time": g[0]["open_time"] - g[0]["open_time"] % seconds, "open": g[0]["open"],
-            "high": max(x["high"] for x in g), "low": min(x["low"] for x in g), "close": g[-1]["close"],
-            "volume": sum(x["volume"] for x in g)}
+    bar = {"open_time": g[0]["open_time"] - g[0]["open_time"] % seconds, "open": g[0]["open"],
+           "high": max(x["high"] for x in g), "low": min(x["low"] for x in g), "close": g[-1]["close"],
+           "volume": sum(x["volume"] for x in g)}
+    if all("taker_buy_volume" in x for x in g):
+        bar["taker_buy_volume"] = sum(x["taker_buy_volume"] for x in g)
+    return bar
 
 
 def closed_before(c: Candles, t: float, seconds: int) -> List[Dict[str, float]]:
@@ -104,8 +108,30 @@ def horizon_seconds(entry: float, stop: float, target: float) -> int:
     return (48 if profile_of(entry, stop, target) == "SWING" else 16) * 900
 
 
-def context(decision: Dict[str, Any], c15: Candles, btc1h: Candles) -> Dict[str, str]:
-    """Bucketed features of one decision. `c15` / `btc1h` hold only bars closed before the decision."""
+def candle_bucket(c15: Candles) -> str:
+    """Candlestick pattern(s) on the last closed 15 m bar (desk/candle_patterns.py), as one bucket."""
+    from cryptoscope.desk.candle_patterns import LOOKBACK, PATTERNS, detect
+    if len(c15) < LOOKBACK + 1:
+        return "n/a"
+    dirs = {PATTERNS[k][1] for k in detect(c15, len(c15) - 1)}
+    if not dirs:
+        return "none"
+    if 1 in dirs and -1 in dirs:
+        return "mixed"
+    return "bull pattern" if 1 in dirs else "bear pattern" if -1 in dirs else "doji"
+
+
+def _news(symbol: str, t: float) -> str:
+    try:
+        from cryptoscope.agents.news_sentiment import tone_bucket
+        return tone_bucket(symbol, t)
+    except Exception:                                  # no store / unreadable: unknown, never a lesson
+        return "n/a"
+
+
+def context(decision: Dict[str, Any], c15: Candles, btc1h: Candles, news: Optional[str] = None) -> Dict[str, str]:
+    """Bucketed features of one decision. `c15` / `btc1h` hold only bars closed before the decision.
+    `news` overrides the finBERT tone bucket (tests); by default it is read from the news store as of the decision."""
     t = float(decision["timestamp"])
     entry, stop, target = float(decision["entry_price"]), float(decision["stop_loss"]), float(decision["take_profit"])
     dt = datetime.fromtimestamp(t, timezone.utc)
@@ -139,4 +165,6 @@ def context(decision: Dict[str, Any], c15: Candles, btc1h: Candles) -> Dict[str,
         f["debate"] = "reject" if verdict.startswith("REJECT") else "n/a"
     p = decision.get("meta_p")
     f["meta"] = "n/a" if p is None else "<0.45" if p < 0.45 else ">0.55" if p > 0.55 else "0.45-0.55"
+    f["candle15"] = candle_bucket(c15)
+    f["news"] = news if news is not None else _news(f["symbol"], t)
     return f

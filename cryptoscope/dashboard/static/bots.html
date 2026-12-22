@@ -55,6 +55,13 @@
     <div class="ph"><span><i class="dot"></i> <b>BOTS</b> <em id="meta"></em></span></div>
     <div id="bots"></div>
   </section>
+  <section class="panel">
+    <div class="ph"><span><b>STRATEGY CONTROLLERS</b> <em>Hummingbot-style · switch, budget, positions and coins per strategy · applied live, no restart</em></span>
+      <span class="muted" id="ctl-meta"></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="ctl-tbl"></table></div>
+    <p class="muted" style="font-size:11px;margin:6px 12px">A controller can only block or shrink a strategy's new entries; the account limits still apply on top.
+      Open positions are always managed to their exits. Budget = the most of the account this strategy may have invested at once.</p>
+  </section>
 </main>
 <footer class="foot"><span class="foot-brand"><img src="/assets/z-emblem-large.png" alt="" width="18" height="14"> ZILLERS · quant trading terminal</span><span>Paper &amp; testnet · no investment advice</span></footer>
 <dialog id="login">
@@ -67,5 +74,7 @@
   </form>
 </dialog>
 <script src="/bots.js"></script>
+<script src="/controllers.js"></script>
+<script src="/cmdbar.js"></script>
 </body>
 </html>

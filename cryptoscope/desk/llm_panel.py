@@ -70,12 +70,21 @@ class LLMPanel:
 
     # ---------------------------------------------------------- discovery
     def models(self) -> List[str]:
+        """Installed Ollama chat models, plus "cloud:<provider>" members named in ZILLERS_LLM_PANEL_CLOUD whose key
+        is set (off by default: the panel asks on every bar and would spend the debate's free daily quota)."""
+        from cryptoscope.llm.router import panel_cloud_providers
+        return self.local_models() + [f"cloud:{n}" for n in panel_cloud_providers()]
+
+    def local_models(self) -> List[str]:
         if self.fixed_models:
             return list(self.fixed_models)
         now = time.time()
         if now - self._models[0] < self.discover_ttl:
             return list(self._models[1])
         try:
+            from cryptoscope.netprobe import local_down
+            if local_down(self.host):
+                raise ConnectionRefusedError(self.host)
             with urlopen(Request(self.host + "/api/tags"), timeout=5) as resp:  # noqa: S310 - local Ollama
                 tags = json.loads(resp.read())["models"]
             # chat models only: skip embedding/classifier models (e.g. the ModernBERT Laya head)
@@ -84,7 +93,10 @@ class LLMPanel:
                      and not str(m.get("details", {}).get("parameter_size", "")).upper().endswith("M")]
         except Exception:
             names = []
-        self._models = (now, names)
+        # Only a real, non-empty answer is cached. 13 Dec: the dashboard started while Ollama was down, cached [] for
+        # 5 min, and START ALL - which starts Ollama first - then failed "Ollama server: no chat models installed"
+        # although qwen3:8b was installed. An empty or failed lookup is retried on the next call instead.
+        self._models = (now, names) if names else (0.0, [])
         return list(names)
 
     # ---------------------------------------------------------- public API
@@ -175,11 +187,17 @@ class LLMPanel:
         body = {"model": model, "prompt": prompt, "format": "json", "stream": False, "think": False,
                 "options": {"temperature": 0, "num_predict": 160}, "keep_alive": "2m"}
         try:
-            req = Request(self.host + "/api/generate", data=json.dumps(body).encode(),
-                          headers={"Content-Type": "application/json"})
-            with urlopen(req, timeout=self.timeout) as resp:  # noqa: S310 - local Ollama
-                out = json.loads(resp.read())
-            parsed = json.loads(out.get("response") or "")
+            if model.startswith("cloud:"):        # same budgets and usage ledger as the debate (cryptoscope/llm)
+                from cryptoscope.llm import extract_json, get_router
+                ans = get_router().ask_provider(model.split(":", 1)[1], "Reply with one JSON object only.", prompt,
+                                                deadline_sec=min(self.timeout, 60.0), max_tokens=160, role="panel")
+                parsed = extract_json(ans["text"])
+            else:
+                req = Request(self.host + "/api/generate", data=json.dumps(body).encode(),
+                              headers={"Content-Type": "application/json"})
+                with urlopen(req, timeout=self.timeout) as resp:  # noqa: S310 - local Ollama
+                    out = json.loads(resp.read())
+                parsed = json.loads(out.get("response") or "")
             action = str(parsed.get("action", "")).strip().upper()
             if action not in ACTIONS:
                 raise ValueError("action outside BUY/HOLD/SELL")

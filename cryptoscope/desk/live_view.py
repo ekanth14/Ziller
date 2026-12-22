@@ -13,6 +13,7 @@ Nothing here is simulated or invented; a coin with no data shows "—".
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -139,8 +140,17 @@ def coin_book(runtime_dir: Path, symbol: str, fills_limit: int = 40, since: Opti
                           "(SELECT count(*) FROM debates WHERE symbol=?) debates, "
                           "(SELECT count(*) FROM risk_decisions WHERE symbol=? AND decision='APPROVED') approved",
                       (symbol, symbol, symbol)) or {}
+        # the strategy behind the latest buy (fills -> orders -> trade_intents), shown on the tile
+        opened_by = (_one(jr, "SELECT t.strategy_id s FROM fills f LEFT JOIN orders o ON o.order_id=f.order_id "
+                              "LEFT JOIN trade_intents t ON t.intent_id=o.intent_id WHERE f.symbol=? AND upper(f.side)='BUY' "
+                              "ORDER BY f.timestamp DESC LIMIT 1", (symbol,)) or {}).get("s") if pos else None
     position = None
     if pos:
+        # A position opened in the current paper account owns no buy from before it. 6 Dec: the account was reset and
+        # its open positions removed from the book (scripts/archive_paper_account.py --clear-open) with no SELL fill,
+        # so a $272 CRCLB buy of the old account was added to the new $5 position and the tile read INVESTED Rs 25,812.
+        if since is not None and float(pos["created_at"] or 0) >= since:
+            open_buys = [b for b in open_buys if float(b["timestamp"]) >= since]
         qty = sum(float(b["quantity"]) for b in open_buys)
         if qty <= 0:                      # journal missing (older run): fall back to the execution row
             qty, entry, fees = float(pos["quantity"]), float(pos["entry_price"]), 0.0
@@ -150,7 +160,7 @@ def coin_book(runtime_dir: Path, symbol: str, fills_limit: int = 40, since: Opti
         position = {"side": pos["side"], "quantity": qty, "entry": entry, "stop": pos["stop_price"],
                     "target": pos["target_price"],
                     "opened_at": float(open_buys[0]["timestamp"]) if open_buys else pos["created_at"], "mode": pos["mode"],
-                    "entry_fees": fees, "fills": len(open_buys) or 1}
+                    "entry_fees": fees, "fills": len(open_buys) or 1, "strategy": opened_by}
     if position is not None and since is not None:
         position["previous_account"] = float(position["opened_at"] or 0) < since
     mine = [c for c in closed if since is None or float(c["timestamp"]) - float(c.get("duration_seconds") or 0) >= since]
@@ -164,45 +174,202 @@ def coin_book(runtime_dir: Path, symbol: str, fills_limit: int = 40, since: Opti
         "closed": closed[:20], "fills": fills,
         "last": {"signal": signal, "debate": debate, "meta": meta, "risk": risk},
         "counts": counts,
+        # newest fill or close: the page reloads the chart's trade markers when this moves
+        "last_trade_at": max([0.0] + ([float(fills[0]["timestamp"])] if fills else []) +
+                             ([float(closed[0]["timestamp"])] if closed else [])) or None,
     }
 
 
+FEED_TTL = 3.0          # the trades feed, pipeline counts and paper-bot rows are re-read at most every 3 s
+BOOK_MAX_AGE = 5.0      # coin books are re-read when the fleet's databases change, and at least every 5 s
+_feed_cache: Dict[tuple, tuple] = {}
+_book_cache: Dict[tuple, tuple] = {}
+_feed_lock = threading.Lock()
+
+
+def _db_stamp(runtime_dir: Path, dbs=("trading_journal.db", "orchestrator_execution.db")) -> tuple:
+    """Changes whenever the fleet (or a paper bot) writes one of these databases, WAL files included."""
+    out = []
+    for name in [n + suffix for n in dbs for suffix in ("", "-wal")]:
+        try:
+            st = (runtime_dir / name).stat()
+            out.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def _books(runtime_dir: Path, symbols: List[str], since: Optional[float], now: float) -> Dict[str, Dict[str, Any]]:
+    """coin_book for each symbol, shared by every viewer until the fleet writes something (a full read of 25 coins
+    takes ~0.4 s; the stream sends a frame every second to each open page)."""
+    key, stamp = (str(runtime_dir), since), _db_stamp(runtime_dir)
+    with _feed_lock:
+        hit = _book_cache.get(key)
+    fresh = hit is not None and hit[0] == stamp and 0 <= now - hit[1] < BOOK_MAX_AGE
+    books = dict(hit[2]) if fresh else {}
+    missing = [s for s in symbols if s not in books]
+    for s in missing:
+        books[s] = coin_book(runtime_dir, s, since=since)
+    if missing or not fresh:
+        with _feed_lock:
+            _book_cache[key] = (stamp, now if not fresh else hit[1], books)
+    return books
+VETO_CODE = re.compile(r"\b([A-Z][A-Z0-9_]{3,}):")
+
+
+def recent_trades(runtime_dir: Path, limit: int = 40) -> List[Dict[str, Any]]:
+    """Newest trades of every bot, newest first: the fleet's buys (with the strategy that proposed them), the fleet's
+    closed positions (P&L, exit reason, time held) and the paper grid / DCA bots' fills."""
+    runtime_dir, out = Path(runtime_dir), []
+    with closing(_ro(runtime_dir / "trading_journal.db") or sqlite3.connect(":memory:")) as jr:
+        jr.row_factory = sqlite3.Row
+        for f in _rows(jr, "SELECT f.timestamp, f.symbol, upper(f.side) side, f.fill_price, f.quantity, f.fee_usd, "
+                           "t.strategy_id FROM fills f LEFT JOIN orders o ON o.order_id=f.order_id "
+                           "LEFT JOIN trade_intents t ON t.intent_id=o.intent_id ORDER BY f.timestamp DESC LIMIT ?", (limit,)):
+            out.append({"ts": float(f["timestamp"]), "source": "fleet", "kind": f["side"], "symbol": f["symbol"],
+                        "price": f["fill_price"], "qty": f["quantity"], "value": f["fill_price"] * f["quantity"],
+                        "fee": f["fee_usd"], "strategy": f["strategy_id"]})
+        for c in _rows(jr, "SELECT timestamp, symbol, entry_price, exit_price, quantity, pnl_usd, pnl_pct, "
+                           "duration_seconds, exit_reason FROM positions_closed ORDER BY timestamp DESC LIMIT ?", (limit,)):
+            out.append({"ts": float(c["timestamp"]), "source": "fleet", "kind": "CLOSE", "symbol": c["symbol"],
+                        "price": c["exit_price"], "entry": c["entry_price"], "qty": c["quantity"],
+                        "value": c["exit_price"] * c["quantity"], "pnl": c["pnl_usd"],
+                        "pnl_pct": float(c["pnl_pct"]) / 100.0,           # the journal stores percent
+                        "held_s": c["duration_seconds"], "reason": c["exit_reason"]})
+    with closing(_ro(runtime_dir / "paperbots.db") or sqlite3.connect(":memory:")) as pb:
+        pb.row_factory = sqlite3.Row
+        for f in _rows(pb, "SELECT f.ts, upper(f.side) side, f.price, f.qty, f.fee, f.note, b.kind, b.symbol, b.id "
+                           "FROM bot_fills f JOIN bots b ON b.id=f.bot_id ORDER BY f.ts DESC, f.rowid DESC LIMIT ?", (limit,)):
+            out.append({"ts": float(f["ts"]), "source": str(f["kind"]).lower(), "kind": f["side"], "symbol": f["symbol"],
+                        "price": f["price"], "qty": f["qty"], "value": f["price"] * f["qty"], "fee": f["fee"],
+                        "reason": f["note"], "bot_id": f["id"]})
+    out.sort(key=lambda t: -t["ts"])
+    return out[:limit]
+
+
+def pipeline_funnel(runtime_dir: Path, now: float, window_s: float = 3600.0) -> Dict[str, Any]:
+    """What each stage of the fleet did in the last hour: signals per source, proposals, debate verdicts, risk
+    approvals and vetoes (most common veto codes), fills and closes. Read from the journal, nothing estimated."""
+    t0 = now - window_s
+    with closing(_ro(Path(runtime_dir) / "trading_journal.db") or sqlite3.connect(":memory:")) as jr:
+        jr.row_factory = sqlite3.Row
+        sig = _rows(jr, "SELECT coalesce(strategy_id,'?') s, upper(direction) d, count(*) n FROM signals "
+                        "WHERE timestamp>=? GROUP BY 1, 2", (t0,))
+        intents = (_one(jr, "SELECT count(*) n FROM trade_intents WHERE timestamp>=?", (t0,)) or {}).get("n") or 0
+        verdicts = {r["v"]: r["n"] for r in _rows(jr, "SELECT verdict v, count(*) n FROM debates WHERE timestamp>=? "
+                                                      "GROUP BY 1", (t0,))}
+        risk = _rows(jr, "SELECT decision d, veto_reasons r FROM risk_decisions WHERE timestamp>=?", (t0,))
+        fills = (_one(jr, "SELECT count(*) n FROM fills WHERE timestamp>=?", (t0,)) or {}).get("n") or 0
+        closes = _one(jr, "SELECT count(*) n, coalesce(sum(pnl_usd), 0) pnl FROM positions_closed WHERE timestamp>=?",
+                      (t0,)) or {}
+        last_signal = (_one(jr, "SELECT max(timestamp) t FROM signals") or {}).get("t")
+    by: Dict[str, Dict[str, int]] = {}
+    for r in sig:
+        by.setdefault(r["s"], {"BUY": 0, "SELL": 0, "HOLD": 0})[r["d"] if r["d"] in ("BUY", "SELL") else "HOLD"] += r["n"]
+    codes: Dict[str, int] = {}
+    for r in risk:
+        if r["d"] != "APPROVED":
+            for c in set(VETO_CODE.findall(str(r["r"] or ""))):
+                codes[c] = codes.get(c, 0) + 1
+    return {"window_s": window_s, "signals": sum(r["n"] for r in sig),
+            "actionable": sum(v["BUY"] + v["SELL"] for v in by.values()),        # HOLD signals left out
+            "sources": [{"source": s, **v} for s, v in sorted(by.items(), key=lambda kv: -sum(kv[1].values()))],
+            "intents": intents, "debates": sum(verdicts.values()), "verdicts": verdicts,
+            "approved": sum(1 for r in risk if r["d"] == "APPROVED"),
+            "vetoed": sum(1 for r in risk if r["d"] != "APPROVED"),
+            "veto_top": sorted(codes.items(), key=lambda kv: -kv[1])[:5],
+            "fills": fills, "closes": closes.get("n") or 0, "closed_pnl": float(closes.get("pnl") or 0.0),
+            "last_signal_at": last_signal}
+
+
+def _bot_rows(runtime_dir: Path) -> List[Dict[str, Any]]:
+    with closing(_ro(Path(runtime_dir) / "paperbots.db") or sqlite3.connect(":memory:")) as pb:
+        pb.row_factory = sqlite3.Row
+        return _rows(pb, "SELECT * FROM bots ORDER BY created_at DESC")
+
+
+def _feed(runtime_dir: Path, now: float) -> tuple:
+    """(trades, funnel, paper-bot rows), shared by every viewer for FEED_TTL seconds."""
+    key, stamp = str(runtime_dir), _db_stamp(runtime_dir, ("trading_journal.db", "paperbots.db"))
+    with _feed_lock:
+        hit = _feed_cache.get(key)
+        if hit and hit[1] == stamp and 0 <= now - hit[0] < FEED_TTL:
+            return hit[2]
+    val = (recent_trades(runtime_dir), pipeline_funnel(runtime_dir, now), _bot_rows(runtime_dir))
+    with _feed_lock:
+        _feed_cache[key] = (now, stamp, val)
+    return val
+
+
+def paper_bots(rows: List[Dict[str, Any]], marks: Dict[str, float]) -> Dict[str, Any]:
+    """The paper grid / DCA bots (Bots page) marked at the live price: equity, P&L, orders, vs buy-and-hold."""
+    from cryptoscope.desk.paperbots import summarize
+    bots = []
+    for b in rows:
+        try:
+            s = summarize(b, marks.get(b["symbol"]))
+        except Exception:                 # a malformed row must not take the LIVE page down
+            continue
+        s.pop("levels", None)
+        s["investment"] = (s.pop("config", None) or {}).get("investment")
+        bots.append(s)
+    run = [b for b in bots if b["status"] == "RUNNING"]
+    return {"bots": bots, "running": len(run), "invested": sum(b["investment"] or 0 for b in run),
+            "equity": sum(b["equity"] for b in run), "pnl": sum(b["pnl"] for b in run),
+            "realized": sum(b["realized"] for b in run)}
+
+
 def _status(book: Dict[str, Any], fleet_started: Optional[float] = None) -> str:
-    """IN POSITION, BLOCKED (the latest risk veto) or WATCHING. A veto from before this fleet run started (an old
-    session or a previous paper account) is stale: the coin is WATCHING until the fleet decides on it again."""
+    """IN POSITION, WATCHING, or the kind of the latest risk veto (execution/entry_watchdog.py): BLOCKED (a switch or
+    fault that needs the operator), PAUSED (a safety pause that ends by itself), FULL (the book is full) or SKIPPED
+    (that trade was not worth taking). Until 6 Dec every veto read BLOCKED, so "10 positions already open" looked
+    like a fault. A veto from before this fleet run started (an old session or a previous paper account) is stale:
+    the coin is WATCHING until the fleet decides on it again."""
     if book["position"]:
         return "IN POSITION"
     risk = (book["last"] or {}).get("risk") or {}
     if fleet_started and float(risk.get("timestamp") or 0) < float(fleet_started):
         return "WATCHING"
     if risk.get("decision") == "VETOED" and risk.get("veto_reasons"):
-        return "BLOCKED: " + str(risk["veto_reasons"]).split(";")[0].split(":")[0][:40]
+        from cryptoscope.execution.entry_watchdog import classify
+        c = classify(risk["veto_reasons"])
+        if c:
+            return f"{c['label']}: {c['code'][:40]}"
+        return "SKIPPED: " + str(risk["veto_reasons"]).split(";")[0].split(":")[0][:40]
     return "WATCHING"
 
 
 def build_live(runtime_dir: Path, fleet_status: Dict[str, Any], prices: PriceCache, now: Optional[float] = None,
-               with_detail: Optional[str] = None, since: Optional[float] = None) -> Dict[str, Any]:
-    """Overview of every coin the fleet trades (plus any coin still held), with live marks and P&L."""
+               with_detail: Optional[str] = None, since: Optional[float] = None,
+               health: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Overview of every coin the fleet trades (plus any coin still held), with live marks and P&L, the newest trades
+    of every bot, what each pipeline stage did in the last hour, each fleet bot's health (FleetManager.health())
+    and the paper grid / DCA bots."""
     now = time.time() if now is None else now
     runtime_dir = Path(runtime_dir)
     running = bool(fleet_status.get("running"))
     symbols = list(fleet_status.get("symbols") or []) if running else []
+    exit_only = set(fleet_status.get("exit_only") or [])
     with closing(_ro(runtime_dir / "orchestrator_execution.db") or sqlite3.connect(":memory:")) as ex:
         held = [r["symbol"] for r in _rows(ex, "SELECT symbol FROM positions")]
     for s in held:
         if s not in symbols:
             symbols.append(s)
-    marks = prices.prices(symbols)
+    trades, funnel, bot_rows = _feed(runtime_dir, now)
+    bot_syms = sorted({b["symbol"] for b in bot_rows if b.get("status") == "RUNNING"} - set(symbols))
+    marks = prices.prices(symbols + bot_syms)      # one request for fleet coins and paper-bot coins together
     day = prices.day_stats(symbols)
     coins, tot = [], {"invested": 0.0, "value": 0.0, "upnl": 0.0, "realized": 0.0, "fees": 0.0}
+    books = _books(runtime_dir, symbols, since, now)
     for sym in symbols:
-        book = coin_book(runtime_dir, sym, since=since)
+        book = books[sym]
         px = marks.get(sym)
         p = book["position"]
         row = {"symbol": sym, "price": px, "status": _status(book, fleet_status.get("started_at") if running else None), "traded_by_fleet": sym in (fleet_status.get("symbols") or []),
                "change_24h": (px / day[sym]["open"] - 1) if px and sym in day and day[sym]["open"] else None,
                "realized": book["realized"], "closed_trades": book["closed_trades"], "wins": book["wins"],
-               "last": book["last"], "counts": book["counts"]}
+               "last": book["last"], "counts": book["counts"], "last_trade_at": book["last_trade_at"],
+               "exit_only": sym in exit_only}
         if p:
             cost = p["quantity"] * p["entry"]
             value = p["quantity"] * px if px else None
@@ -229,4 +396,6 @@ def build_live(runtime_dir: Path, fleet_status: Dict[str, Any], prices: PriceCac
             "account_since": since,
             "totals": {**tot, "net": tot["upnl"] + tot["realized"], "in_position": sum(1 for c in coins if c.get("position")),
                        "coins": len(coins)},
+            "trades": trades, "funnel": funnel, "workflow": health if running else None,
+            "paper_bots": paper_bots(bot_rows, marks),
             "price_error": prices.error}

@@ -10,6 +10,8 @@ from cryptoscope.storage.sqlite import connect_database
 from cryptoscope.execution.accounting import SymbolRules,fill_summary
 
 TERMINAL={'FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED'}
+# Signals, stops and targets come from real prices; testnet orders fill at testnet prices, which can be 10 % away.
+MAX_GAP_OF_STOP=0.5   # largest accepted price difference, as a share of the trade's own stop distance
 
 
 class TestnetLifecycle:
@@ -56,6 +58,19 @@ class TestnetLifecycle:
             except Exception:
                 self.halt_state.halt('Own order cancellation unresolved',self.name)
         return order
+
+    def testnet_gap_reason(self,intent):
+        """Why this coin's testnet price does not fit the trade, or None. No usable price counts as not fitting."""
+        try:
+            quote=self.binance_client.get_quote(intent.symbol)
+            gaps=[float(quote[k])/intent.entry_price-1 for k in ('last','bid','ask')]
+            limit=MAX_GAP_OF_STOP*abs(intent.entry_price-intent.stop_loss)/intent.entry_price
+        except Exception as exc:
+            return f'TESTNET_PRICE_GAP: no testnet price for {intent.symbol} ({type(exc).__name__})'
+        if all(abs(g)<=limit for g in gaps):return None      # a NaN price never passes
+        worst=next((g for g in gaps if not math.isfinite(g)),max(gaps,key=abs))
+        return (f'TESTNET_PRICE_GAP: {intent.symbol} on testnet is {abs(worst)*100:.2f}% '
+                f'{"below" if worst<0 else "above"} the real price (limit {limit*100:.2f}%, half the stop distance)')
 
     def _testnet_entry(self,intent,approved_quantity):
         symbol=intent.symbol;rules=self._rules(symbol)

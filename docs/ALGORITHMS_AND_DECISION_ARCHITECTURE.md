@@ -259,7 +259,7 @@ Each decides at close of bar `t`, fills at open of `t+1`, pays a per-side fee; n
 | Mean reversion | RSI-2 (Connors) | enter RSI(2) < 10 and close > SMA100; exit RSI(2) > 70 or close > SMA5 |
 | Momentum | Time-series momentum | 30-bar ROC > 0 and close > SMA50 |
 
-**Metrics per strategy:** total return, CAGR, annualised volatility, Sharpe, Sortino, max drawdown, Calmar, trade count, win rate, profit factor, exposure, in-sample (first 70%) vs out-of-sample (last 30%) return, and a permutation p-value (same exposure placed at random, 1,000 shuffles) **Bonferroni-corrected across every candidate tested (24 with §6.6)**. Equity curves are compared with buy-and-hold.
+**Metrics per strategy:** total return, CAGR, annualised volatility, Sharpe, Sortino, max drawdown, Calmar, trade count, win rate, profit factor, exposure, in-sample (first 70%) vs out-of-sample (last 30%) return, and a permutation p-value (same exposure placed at random) **Bonferroni-corrected across every candidate tested**. The shuffling is sequential (Besag & Clifford 1991): it stops at the 50th random run that matches the strategy (p = 50 / shuffles), or at 200 shuffles per strategy compared. Before 2026-12-22 it always used 1,000 shuffles, whose smallest p (1 / 1,001) is above the bar 0.05 / 91, so no strategy could ever be marked. Equity curves are compared with buy-and-hold.
 
 ### 6.5 Grid and DCA paper bots — `desk/paperbots.py`
 
@@ -393,7 +393,19 @@ Qlib-style features with strict zero lookahead: rolling SMA/EMA/std, rate-of-cha
 
 ### 9.3 Native acceleration
 
-Hot kernels (Hurst, Monte-Carlo drawdown, HMM, rolling factors) have C++ implementations in `native/src/zillers_native.cpp` behind a C ABI loaded via ctypes. Python versions remain the **source of truth and fallback**; on this Windows machine Application Control blocks the DLL, so the fallback runs.
+Python is the **source of truth and the fallback**. Each other language does the one job it suits:
+
+| Language | Job here | Build | Switch off |
+|---|---|---|---|
+| Rust | The slow loops of the strategy search: permutation test, jump-model regimes, regime labels (`rust/`, loaded by `core/quant/rustcore.py`) | `python rust/build.py` | `ZILLERS_NO_RUST=1` |
+| C++ | Simulation kernels: Hurst, Monte-Carlo drawdown, HMM (`native/src/zillers_native.cpp`, loaded by `core/quant/native.py`) | `python native/build.py` | `ZILLERS_NO_NATIVE=1` |
+| OCaml | Second opinion on the pre-trade rules (10.6) | `ocaml/risk_gate/build_wsl.sh` | not in the order path |
+| AnTT, the proof language of Anthropic's Rattle | Proofs about the pre-trade rules (10.6) | `rattle/risk_gate/check_wsl.sh` checks them | never runs in ZILLERS |
+| Python | Everything else: exchange and LLM calls, bots, dashboard, pandas and ML models | | |
+
+The Rust functions return exactly what Python returns, bit for bit (`tests/test_rust_core.py`): they reproduce numpy's random stream and the summation order of numpy and CPython. At load the library's shuffle is compared with numpy's; if a numpy update changes the stream, the Python code runs instead. The strategy search of one coin (166 strategies, 5,760 bars) took 50.9 s in Python and 23.4 s with Rust, with identical output (measured 2026-12-22). The learning agent's search now also skips the report statistics it never reads (`run_lab(detail=False, catalog=False)`) and runs a base strategy once for all its variants (`position_runner`): 23.8 s became 6.2 s on real BTC candles, with the same gate results.
+
+Rattle programs are not used. Its compiler builds only on Linux with 32 GB of memory, and Anthropic calls it a research preview that is not for production.
 
 ---
 
@@ -447,11 +459,17 @@ Evaluated fail-closed in order: emergency halt, stale feed (> 5 s), cross-feed d
 
 ### 10.6 Shadow risk gate (OCaml) — `ocaml/risk_gate`, `execution/shadow_gate.py`
 
-A strongly-typed re-implementation of `check_pre_trade` run **beside** the Python governor purely to detect divergence. It has no authority over orders.
+A strongly-typed re-implementation of `check_pre_trade` run **beside** the Python governor purely to detect divergence. It has no authority over orders. Both run in the start-up self-test only: orders are decided by `RiskBot.check_pre_trade_risk`.
+
+`rattle/risk_gate/src/Lib.antt` holds machine-checked proofs about a whole-number model of the same rules: a halt blocks everything and is never lifted by the gate, an allowed entry stays within the position cap, nothing passes at the daily-loss or drawdown limit, the peak never falls, and a second gate can only block. The proofs assume finite, non-negative inputs. `RiskGovernor.check_pre_trade` itself does not check that: a NaN, or an account with zero equity and no earlier peak, passes it.
 
 ### 10.7 Execution model
 
 Paper/software modes charge 0.1% per side and 0.05% slippage. Testnet mode places real testnet orders, accounts actual fills and commissions, and keeps an exchange-side protective stop; uncertain entries are reconciled and protection is repaired by `execution/lifecycle.py`.
+
+**Testnet price check** (`execution/lifecycle.py` `testnet_gap_reason`). Signals, stops and targets come from real prices, but testnet orders fill at testnet prices, which were up to 10% away on 2026-12-22. A buy is refused when the testnet last, bid or ask price differs from the signal's price by more than half the trade's stop distance, or when there is no usable price. DebateBot asks before the AI debate, RiskBot records the veto as `TESTNET_PRICE_GAP`, and ExecutionBot asks again right before the order; a refusal there sends nothing and does not halt. Without it, a fill below its own stop made Binance reject the stop order and halted the fleet. It limits which coins trade; it does not make testnet P&L a measure of the strategy.
+
+**Entry check** (`execution/entry_watchdog.py`). While the emergency halt is set and the fleet runs, the Live page and the startup report show an ALERT with the reason, whatever the journal says. `PRICES` means the testnet price check refused at least half of the entries and none was approved.
 
 ---
 
@@ -483,7 +501,7 @@ Anything else — timeout (default 35 s, desk fleet uses 90 s), HTTP error, inva
 * Strategy Lab and desk results show no rule reliably beating random timing after multiple-testing correction on current history; rankings are descriptive.
 * Order-flow inputs are neutral on daily bars (no taker data), so CVD-based signals are mostly inert there.
 * The RiskBot correlation matrix is a static table for major pairs, not a live estimate.
-* C++ and OCaml components are exercised in CI; locally the Python fallback runs.
+* The C++, Rust and OCaml builds are local and optional; there is no CI, so rerun their parity tests after changing the Python they mirror.
 * Telegram delivery and LIVE mode have not been exercised end-to-end by the assistant.
 
 ---

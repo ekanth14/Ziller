@@ -64,6 +64,15 @@
   .toast{position:fixed;right:16px;bottom:56px;z-index:60;max-width:min(420px,calc(100vw - 32px));padding:10px 14px;border-radius:var(--radius-sm);
          background:var(--bg2);border:1px solid var(--line);box-shadow:var(--shadow);font-size:12px;display:none}
   .toast.show{display:block}.toast.ok{border-color:rgba(46,230,166,.5)}.toast.bad{border-color:rgba(255,93,125,.5)}
+  .pm td,.pm th{font-family:var(--mono);font-size:11px;text-align:center;padding:4px 5px;white-space:nowrap}
+  .pm td.def{outline:2px solid var(--txt);outline-offset:-2px;font-weight:700}
+  .pm td.best::after{content:" ★";color:#ffc56b}
+  .tool-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:6px 14px;font-size:12px;margin:2px 0 8px}
+  .tool-kpis span{display:block;color:var(--muted);font-size:10px;letter-spacing:.06em}
+  .tool-kpis b{font-family:var(--mono)}
+  .tag{font:700 10px var(--mono);letter-spacing:.05em;padding:2px 7px;border-radius:999px;border:1px solid var(--line)}
+  .tag.ok{color:var(--green,#22e39b);border-color:rgba(46,230,166,.5)}.tag.bad{color:var(--red);border-color:rgba(255,93,125,.55)}
+  .tag.warn{color:#ffc56b;border-color:rgba(255,197,107,.55)}
 </style>
 </head>
 <body>
@@ -85,7 +94,7 @@
     <div id="eq"></div>
     <p class="warn" id="warn"></p>
     <div class="tbl-wrap scroll"><table id="tbl" class="tbl"></table></div>
-    <details class="how"><summary>How to read this table</summary><p>Click a row to show/hide its equity curve. p-value: strategy timing vs the same exposure at random (1,000 shuffles), Bonferroni-corrected across every candidate — ✓ means it beats chance on this history. OOS = return on the last 30% of bars (no parameter was tuned on any of it). GATE: each entry is replayed as the bot's own SCALP bracket (target / stop / 4 h, at least 10 bp per side); a candidate is promoted only with ≥ 100 out-of-sample trades, Deflated-Sharpe p &lt; 0.05, PBO &lt; 0.3 and positive expectancy after fees. Promoted candidates are written to work/runtime/promoted_strategies.json; the fleet's Lab-signal bot uses only those promoted for its own coin and candle interval, and each of its signals still goes through the debate, meta-label and risk gates. Past results do not predict future returns.</p></details>
+    <details class="how"><summary>How to read this table</summary><p>Click a row to show/hide its equity curve. p-value: strategy timing vs the same exposure at random (about 100 shuffles for a clear miss, up to 200 per strategy compared for a strong one), Bonferroni-corrected across every candidate — ✓ means it beats chance on this history. OOS = return on the last 30% of bars (no parameter was tuned on any of it). GATE: each entry is replayed as the bot's own SCALP bracket (target / stop / 4 h, at least 10 bp per side); a candidate is promoted only with ≥ 100 out-of-sample trades, Deflated-Sharpe p &lt; 0.05, PBO &lt; 0.3 and positive expectancy after fees. Promoted candidates are written to work/runtime/promoted_strategies.json; the fleet's Lab-signal bot uses only those promoted for its own coin and candle interval, and each of its signals still goes through the debate, meta-label and risk gates. Past results do not predict future returns.</p></details>
   </section>
   <section class="panel" id="discovery">
     <div class="ph"><span><b>STRATEGY DISCOVERY</b> <em>internet research → local LLM → safe rule → Lab gate · every 3 days</em></span>
@@ -104,7 +113,8 @@
   </section>
   <section class="panel">
     <div class="ph"><span><b>STRATEGY REPORT</b> <em>QuantConnect LEAN-style statistics · click a row above or pick one</em></span>
-      <span class="tools"><select id="rep-strat" title="Strategy"></select></span></div>
+      <span class="tools"><select id="rep-strat" title="Strategy"></select><button id="ib-run" class="btn" title="Replay ambiguous bars minute by minute (Jesse-style)">INTRABAR CHECK</button></span></div>
+    <div id="ib-out" class="muted" style="font-size:12px"></div>
     <div id="rep-stats" class="rep-grid"></div>
     <div class="rep-cols">
       <div><h4 class="rep-h">MONTHLY RETURNS</h4><div class="tbl-wrap"><table class="tbl heat" id="rep-monthly"></table></div></div>
@@ -116,11 +126,174 @@
     </div>
   </section>
   <section class="panel half">
+    <div class="ph"><span><b>BIAS CHECK</b> <em>lookahead &amp; startup analysis · freqtrade ideas</em></span>
+      <span class="tools"><button id="bias-run" class="btn">RUN BIAS CHECK</button></span></div>
+    <div id="bias-sum" class="muted" style="font-size:12px">Re-runs every candidate on the coin and interval above with the future cut away (lookahead) and with later start points (startup sensitivity). Takes about a minute; it runs in the background.</div>
+    <div class="tbl-wrap scroll" style="max-height:340px"><table id="bias-tbl" class="tbl"></table></div>
+    <details class="how"><summary>How the bias check works</summary><p><b>Lookahead:</b> for 8 cut points the strategy is re-run on the history up to that bar only; a causal rule gives exactly the same decisions up to the cut. Any changed decision means it used a bar it could not have seen live. The promotion gate also runs this check on every candidate that passes the statistics and refuses to promote one that fails. <b>Startup:</b> recursive indicators (EMA, ATR, Supertrend, state machines) depend on where the data starts. The strategy is re-run from later start points; "startup bars" is how long it takes to agree with the full-history run for good. More than 300 bars is flagged UNSTABLE: its live signals (from a rolling window) can differ from its backtest.</p></details>
+  </section>
+  <section class="panel half">
+    <div class="ph"><span><b>PARAMETER ROBUSTNESS</b> <em>backtesting.py heatmap · vectorbt sweep</em></span>
+      <span class="tools"><select id="pm-strat" title="Strategy"></select>
+        <select id="pm-metric" title="Colour by"><option value="sharpe" selected>Sharpe</option><option value="total_return">total return</option><option value="max_drawdown">max drawdown</option><option value="trades">trades</option></select>
+        <button id="pm-run" class="btn">RUN MAP</button><button id="wf-run" class="btn" title="Walk-forward optimisation: choose on the past, test on the next window">WALK-FORWARD</button></span></div>
+    <div id="pm-sum" class="muted" style="font-size:12px">Backtests the strategy on a grid of its two main parameters (same candles, fees and execution as the Lab) and shows whether the default sits on a plateau or a lone peak. Descriptive only: it never changes a strategy or the gate.</div>
+    <div class="tbl-wrap"><table id="pm-tbl" class="tbl pm"></table></div>
+    <div id="wf-sum" class="muted" style="font-size:12px;margin-top:8px"></div>
+    <div class="tbl-wrap"><table id="wf-tbl" class="tbl"></table></div>
+  </section>
+  <section class="panel">
+    <div class="ph"><span><b>LEAN CROSS-CHECK</b> <em>QuantConnect LEAN replays a strategy with its own engine · Binance brokerage &amp; fee model</em></span>
+      <span class="tools"><select id="ln-strat" title="Strategy"></select><button id="ln-run" class="btn">RUN IN LEAN</button></span></div>
+    <div id="ln-sum" class="muted" style="font-size:12px">Uses the coin, interval (1h or 1d) and fee chosen above. LEAN executes the same position changes as the Lab and the two trade lists are compared trade by trade. About 10 s (the first run builds the algorithm, about a minute).</div>
+    <div class="tbl-wrap scroll" style="max-height:300px"><table id="ln-tbl" class="tbl"></table></div>
+    <details class="how"><summary>How the cross-check works</summary><p id="ln-method"></p></details>
+  </section>
+  <section class="panel" id="engines">
+    <div class="ph"><span><b>RESEARCH ENGINES</b> <em>VectorBT · NautilusTrader · HftBacktest + Avellaneda-Stoikov · TensorTrade PPO · Chronos-Bolt · paper research only, no orders</em></span>
+      <span class="tools"><select id="en-strat" title="Lab strategy for the NautilusTrader cross-check"></select>
+        <button id="en-vbt" class="btn" title="Grid of parameters, best cell judged out of sample">VECTORBT SWEEP</button>
+        <button id="en-naut" class="btn" title="Replay the strategy in NautilusTrader and compare trade by trade">NAUTILUS CHECK</button>
+        <select id="en-secs" title="Seconds of live order book to record"><option value="120">2 min book</option><option value="300" selected>5 min book</option><option value="900">15 min book</option></select>
+        <button id="en-mm" class="btn" title="Record the Binance book, backtest Avellaneda-Stoikov quotes in HftBacktest">MARKET MAKING</button>
+        <button id="en-sel" class="btn" title="Which pairs could pay two maker fees (KalshiMarketMaker-style market selection)">PICK MM PAIRS</button>
+        <select id="en-steps" title="PPO training steps per seed"><option value="10000">10k steps</option><option value="20000" selected>20k steps</option><option value="50000">50k steps</option></select>
+        <button id="en-rl" class="btn" title="Train a PPO agent on 70% of the bars, judge it on the last 30%">TRAIN PPO</button>
+        <select id="en-hz" title="Bars ahead to forecast"><option value="1">1 bar</option><option value="6" selected>6 bars</option><option value="24">24 bars</option></select>
+        <select id="en-model" title="Forecast model"><option value="amazon/chronos-bolt-small" selected>Chronos-Bolt small</option><option value="amazon/chronos-bolt-base">Chronos-Bolt base</option><option value="google/timesfm-2.5-200m-pytorch">TimesFM 2.5</option><option value="NeoQuasar/Kronos-small">Kronos small</option><option value="NeoQuasar/Kronos-mini">Kronos mini</option></select>
+        <button id="en-chronos" class="btn" title="Zero-shot foundation-model forecasts (Chronos-Bolt, TimesFM or Kronos), judged on the last 30% of bars">FORECAST</button></span></div>
+    <div id="en-status" class="muted" style="font-size:12px">Uses the coin, interval and fee chosen above.</div>
+    <div id="en-sum" style="font-size:12px;margin-top:6px"></div>
+    <div class="tbl-wrap scroll" style="max-height:320px"><table id="en-tbl" class="tbl"></table></div>
+    <details class="how"><summary>What each engine adds</summary><p id="en-method">VectorBT backtests a whole parameter grid at once; the best in-sample cell is judged on the last 30% of bars it never saw, and the in-sample/out-of-sample rank correlation shows whether the grid's winner is skill or noise. NautilusTrader executes the Lab strategy's own position changes with its own matching engine, fees and cash account; the two trade lists should agree to a few basis points. HftBacktest replays every recorded order-book change and trade with queue position and order latency, quoting with Avellaneda-Stoikov (the KalshiMarketMaker model: reservation price skewed by inventory, spread from volatility and order-arrival intensity), once with the real maker fee and once without. TensorTrade trains a PPO agent with three seeds; the spread between seeds is the honest measure of how much the result is luck. Chronos-Bolt (Amazon, Hugging Face) forecasts the close zero-shot from the last 512 bars at every origin in the last 30% of bars; it was released in Nov 2024, so these bars cannot be in its training data, and the hit rate is tested against a coin flip using only non-overlapping forecasts. Engines run in their own environments (work/environments); none holds exchange keys.</p></details>
+  </section>
+  <section class="panel" id="verdict">
+    <div class="ph"><span><b>STRATEGY VERDICT</b> <em>trial ledger · null tests · clock gauntlet · deflated Sharpe over every trial · sealed forward holdout</em></span>
+      <span class="tools"><select id="vd-strat" title="Lab strategy to judge"></select>
+        <button id="vd-run" class="btn" title="Run the verdict ladder on the coin, interval and fee chosen above">VERDICT</button>
+        <button id="vd-seal" class="btn" title="Commit this strategy: only bars that close after now can judge it (admin)">SEAL</button>
+        <button id="vd-open" class="btn" title="Judge a sealed strategy on the bars that closed after its seal, once (admin)">OPEN HOLDOUT</button></span></div>
+    <div id="vd-ladder" class="tool-kpis"></div>
+    <div id="vd-sum" style="font-size:12px;margin-top:6px" class="muted">Uses the coin, interval and fee chosen above.</div>
+    <div class="tbl-wrap"><table id="vd-tbl" class="tbl"></table></div>
+    <div id="vd-ledger" class="muted" style="font-size:12px;margin-top:6px"></div>
+    <details class="how"><summary>How the verdict works</summary><p>Each rung needs the one before it. <b>After costs</b>: the Lab backtest (decided on the close, filled at the next open, fee per side) makes money with at least 5 trades. <b>Nulls</b>: it beats its flipped twin (long exactly when it is flat) and fewer than 5% of 500 random placements of the same trades (same count, same holding lengths) earn as much. <b>Out of sample</b>: the last 30% of the bars make money. <b>Deflated Sharpe</b>: at least 0.95 when every distinct strategy ever tried on this coin and interval is counted (the trial ledger records every Lab run and verdict). <b>Sealed holdout</b>: SEAL commits a strategy that holds out of sample; its holdout is the bars that close after the seal, so nothing can have been tuned on them, and it opens once (the first result is kept). The <b>clock gauntlet</b> rebuilds the same bars with the clock shifted (e.g. 1h bars from 15m bars starting at :00, :15, :30, :45); a result that changes sign is clock luck. Ideas from 0xarchive-quant; independent code.</p></details>
+  </section>
+  <section class="panel" id="audit">
+    <style>
+      .au-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 14px;align-items:end;margin:4px 0 10px;font-size:12px}
+      .au-form label{display:grid;gap:4px;color:var(--muted)}
+      .au-form input,.au-form select{width:100%;min-width:0;background:var(--panel2);color:var(--txt);border:1px solid var(--line);font:inherit;padding:5px 6px;border-radius:3px}
+      .au-form #au-sym{text-transform:uppercase}
+      .au-form .btn{justify-self:start}
+      #au-sum{font-size:12px;max-width:80ch}#au-sum p{margin:4px 0}
+      .au-head{font-size:15px}.au-head.up{color:var(--green)}.au-head.dn{color:var(--red)}
+      #au-tbl td{font-family:var(--font);font-size:12px;vertical-align:top}#au-tbl td:nth-child(odd){white-space:normal}#au-tbl td:last-child{min-width:200px}
+      #au-notes{margin:8px 0 0;padding-left:18px;font-size:12px;color:var(--muted);max-width:100ch}
+    </style>
+    <div class="ph"><span><b>CLIENT TRADE AUDIT</b> <em>judge a strategy from its trade list alone, without its rules (admin)</em></span></div>
+    <form id="au-form" class="au-form">
+      <label>Trade list (CSV)<input type="file" id="au-file" accept=".csv,.txt,text/csv"></label>
+      <label>Coin on Binance<input id="au-sym" value="BTCUSDT" maxlength="20" autocomplete="off"></label>
+      <label>Cost per side (bps)<input type="number" id="au-fee" value="10" min="0" max="100" step="any"></label>
+      <label>Time zone of the file<select id="au-tz"></select></label>
+      <label>Versions the client tried<input type="number" id="au-var" min="1" max="1000000" step="1" placeholder="not stated"></label>
+      <label>Client name for the report<input id="au-label" maxlength="80" autocomplete="off"></label>
+      <button id="au-run" class="btn primary">AUDIT TRADES</button>
+    </form>
+    <div id="au-sum" class="muted" role="status">Takes a TradingView "List of trades" export, freqtrade trades, or any CSV with the columns entry_time, exit_time, side, entry_price and exit_price. The file stays on this computer.</div>
+    <div class="tbl-wrap"><table id="au-tbl" class="tbl"></table></div>
+    <ul id="au-notes"></ul>
+    <details class="how"><summary>How the audit works</summary><p>The first failed check is the verdict. <b>Prices</b>: at least 90% of the fills must lie inside Binance's range at the stated time. <b>Costs</b>: the trades must still make money after the cost per side. <b>Enough trades</b>: at least 30 separate ones; trades that overlap count once. <b>Luck</b>: no more than 5% of 2,000 random placements of the same trades (same sides, holding times and overlaps) may do as well, both at the claimed prices and at candle opens. <b>Later trades</b>: the last 30% must make money. <b>Versions tried</b>: the deflated Sharpe must reach 95% for the number of versions the client tried, so ask for that number. In simulations about 3 in 100 purely random lists pass every check, so a pass is evidence, not proof. The audit cannot see the strategy's rules, so it cannot run the clock gauntlet or find look-ahead errors.</p></details>
+  </section>
+  <section class="panel" id="factors">
+    <div class="ph"><span><b>FACTOR IC LAB</b> <em>which coin traits rank next returns across the liquid universe · rank IC · ICIR · decay · quintiles</em></span>
+      <span class="tools"><select id="fi-iv"><option value="1d" selected>daily bars</option><option value="4h">4h bars</option></select>
+        <select id="fi-top"><option value="25">25 coins</option><option value="40" selected>40 coins</option><option value="60">60 coins</option></select>
+        <button id="fi-run" class="btn" title="About a minute: candles for every coin, then rank IC per bar">MEASURE FACTORS</button></span></div>
+    <div id="fi-sum" style="font-size:12px" class="muted">Cross-sectional Spearman IC of 22 factors against the next 1-20 bar returns, on the most traded crypto pairs (stablecoins, gold and tokenized stocks excluded).</div>
+    <div class="tbl-wrap scroll" style="max-height:420px"><table id="fi-tbl" class="tbl"></table></div>
+    <details class="how"><summary>Method</summary><pre class="method" id="fi-method"></pre></details>
+  </section>
+  <section class="panel">
+    <div class="ph"><span><b>MICROSTRUCTURE &amp; HFT LAB</b> <em>15 s of the live Binance book + trades · research only</em></span>
+      <span class="tools"><button id="mi-run" class="btn">MEASURE THIS COIN</button></span></div>
+    <div id="mi-sum" class="muted" style="font-size:12px">Measures latency to Binance, the spread, depth, order-flow imbalance (Cont-Kukanov-Stoikov), Kyle's lambda, effective / realised spread and price impact, trade clustering, Avellaneda-Stoikov quotes and an Almgren-Chriss execution schedule, then checks whether a high-frequency style could pay its costs from this machine.</div>
+    <div class="tbl-wrap"><table id="mi-feas" class="tbl"></table></div>
+    <details class="how"><summary>Formulas and sources</summary><pre class="method" id="mi-method"></pre></details>
+  </section>
+  <section class="panel" id="footprint">
+    <div class="ph"><span><b>ORDER-FLOW FOOTPRINT</b> <em>Binance aggregated trades · volume by price and aggressor · delta · CVD · POC · stacked imbalances (flowsurface idea)</em></span>
+      <span class="tools"><select id="fp-min" title="Minutes of trades"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">60 min</option></select>
+        <select id="fp-bar" title="Bar length"><option value="15">15 s bars</option><option value="60" selected>1 min bars</option><option value="300">5 min bars</option></select>
+        <button id="fp-run" class="btn">BUILD FOOTPRINT</button></span></div>
+    <div id="fp-sum" class="muted" style="font-size:12px">Uses the coin chosen above. Each column is a bar; each row a price level, coloured green where aggressive buyers dominated and red where sellers did, brighter for more volume. The boxed row is the bar's point of control; the number under each column is its delta.</div>
+    <canvas id="fp-canvas" height="360" style="width:100%;height:360px;margin-top:6px;display:none"></canvas>
+    <details class="how"><summary>Definitions</summary><pre class="method" id="fp-method"></pre></details>
+  </section>
+  <section class="panel half" id="arb">
+    <div class="ph"><span><b>ARBITRAGE SCANNER</b> <em>ccxt · 6 venues · Binance triangular loops · net of taker fees (Jane Street ETC idea)</em></span>
+      <span class="tools"><button id="arb-run" class="btn" title="About 40 s the first time (loads each venue's markets), then a few seconds">SCAN</button></span></div>
+    <div id="arb-sum" class="muted" style="font-size:12px">Buy on the cheapest venue, sell on the dearest, after both taker fees; and every USDT → X → Y → USDT loop on Binance after three fees. Every scan is logged, so the history answers whether an edge ever shows up.</div>
+    <div class="tbl-wrap scroll" style="max-height:300px"><table id="arb-tbl" class="tbl"></table></div>
+    <div class="tbl-wrap scroll" style="max-height:220px"><table id="tri-tbl" class="tbl"></table></div>
+    <details class="how"><summary>What it leaves out</summary><pre class="method" id="arb-method"></pre></details>
+  </section>
+  <section class="panel half" id="factor-agent">
+    <div class="ph"><span><b>FACTOR AGENT</b> <em>RD-Agent loop · local LLM proposes · out-of-sample rank IC · Bonferroni over every trial</em></span>
+      <span class="tools"><select id="fa-iv"><option value="1d" selected>daily</option><option value="4h">4h</option><option value="1h">1h</option></select>
+        <select id="fa-rounds"><option value="1">1 round</option><option value="2" selected>2 rounds</option><option value="3">3 rounds</option></select>
+        <button id="fa-run" class="btn" title="LLM proposals when Ollama is free (not while the fleet runs), otherwise seeded random grammar samples">RUN ROUNDS</button></span></div>
+    <div id="fa-sum" class="muted" style="font-size:12px">Each round the model sees what worked and what failed and proposes new factors in a small whitelist grammar. Each is judged on the last 30% of bars by cross-sectional rank IC across 12 coins. It also runs once a day in the learning loop.</div>
+    <div class="tbl-wrap scroll" style="max-height:360px"><table id="fa-tbl" class="tbl"></table></div>
+    <details class="how"><summary>Grammar and test</summary><pre class="method" id="fa-method"></pre></details>
+  </section>
+  <section class="panel half" id="patterns">
+    <div class="ph"><span><b>CANDLESTICK PATTERNS</b> <em>17 TA-Lib-style patterns · do they predict anything on this coin, after fees? (TA-Lib idea)</em></span>
+      <span class="tools"><select id="cp-iv"><option>15m</option><option selected>1h</option><option>4h</option><option>1d</option></select>
+        <select id="cp-hz" title="Bars held after the pattern"><option value="3">3 bars</option><option value="5" selected>5 bars</option><option value="10">10 bars</option></select>
+        <button id="cp-run" class="btn">TEST PATTERNS</button></span></div>
+    <div id="cp-sum" class="muted" style="font-size:12px">Uses the coin chosen above and its last 1,000 closed bars. Each pattern is traded from the next bar's open for the chosen number of bars, in the pattern's direction, after a 10 bp/side fee, and compared with taking the same trade on every bar.</div>
+    <div class="tbl-wrap scroll" style="max-height:360px"><table id="cp-tbl" class="tbl"></table></div>
+    <details class="how"><summary>How to read this</summary><pre class="method" id="cp-method">EXCESS = the pattern's average result minus the same trade on every bar, in basis points (1 bp = 0.01 %).
+EDGE needs ≥ 30 occurrences, a positive result after fees and a one-sided p-value below 0.05 ÷ 16 (Bonferroni over the 16 directional patterns).
+Holding windows overlap, so the p-value is optimistic: an EDGE is a research lead to test as a Lab strategy, never a trade signal.
+Crypto trades 24/7 and rarely gaps, so piercing / dark-cloud / star patterns only need the open at or beyond the previous close.
+The last closed bar's patterns are also written into the chart digest the AI debate reads.</pre></details>
+  </section>
+  <section class="panel half" id="news">
+    <div class="ph"><span><b>NEWS SENTIMENT</b> <em>finBERT (ProsusAI/finbert) · crypto-news RSS · last 24 h · context for the news analyst</em></span>
+      <span class="tools"><span class="muted" id="ns-when" style="font-size:11px"></span> <button id="ns-run" class="btn" title="Score headlines that are not scored yet (about 20 s; 2 min the first time)">SCORE NEW HEADLINES</button></span></div>
+    <div id="ns-sum" class="muted" style="font-size:12px">loading…</div>
+    <div class="tbl-wrap scroll" style="max-height:360px"><table id="ns-tbl" class="tbl"></table></div>
+    <details class="how"><summary>How it is used</summary><pre class="method">finBERT classifies each headline as positive, negative or neutral; SCORE = P(positive) − P(negative), from −1 to +1.
+New headlines from Cointelegraph, CoinDesk and Decrypt are scored every 15 minutes in the chronos engine environment (ZILLERS_FINBERT=0 turns it off).
+The news analyst attaches the coin's finBERT mean to every debate it joins, so the journal records it next to the trade's outcome.
+It adds no veto and never approves a trade: the analyst's existing hack / delisting / regulator checks are unchanged.</pre></details>
+  </section>
+  <section class="panel" id="fboard">
+    <div class="ph"><span><b>FORECAST SCOREBOARD</b> <em>Chronos-Bolt · TimesFM · Kronos · same coins, candles and windows · nightly</em></span>
+      <span class="tools"><span class="muted" id="fb-when" style="font-size:11px"></span> <button id="fb-run" class="btn" title="Run tonight's scoreboard now (about 40 min on CPU: Kronos is the slow one)">RUN NOW</button></span></div>
+    <div id="fb-sum" class="muted" style="font-size:12px">loading…</div>
+    <div class="tbl-wrap"><table id="fb-tbl" class="tbl"></table></div>
+    <div class="tbl-wrap scroll" style="max-height:260px;margin-top:8px"><table id="fb-coins" class="tbl"></table></div>
+    <div id="fb-hist" class="muted" style="font-size:11px;margin-top:6px"></div>
+    <details class="how"><summary>How it is judged</summary><pre class="method" id="fb-method"></pre></details>
+  </section>
+  <section class="panel">
+    <div class="ph"><span><b>QUANT CATALOG</b> <em id="qc-meta">algorithms · strategies · formulas · HFT · analytics, mapped to ZILLERS</em></span>
+      <span class="tools"><select id="qc-cat" aria-label="Category"></select>
+        <select id="qc-status" aria-label="Status"><option value="">all</option><option value="existing">existing</option><option value="added">added</option><option value="no">not here</option></select></span></div>
+    <div id="qc-sum" class="tool-kpis"></div>
+    <div class="tbl-wrap scroll" style="max-height:420px"><table id="qc-tbl" class="tbl"></table></div>
+  </section>
+  <section class="panel half">
     <div class="ph"><span><b>CROSS-SECTIONAL MOMENTUM ROTATION</b> <em id="rot-meta">research only · long-only top-k · weekly · BTC trend gate · fees included</em></span>
       <span class="tools">
         <select id="rot-k" title="Coins held"><option value="3">hold 3</option><option value="5" selected>hold 5</option></select>
         <select id="rot-n" title="Universe size (point-in-time by 30-day dollar volume)"><option value="15">top 15</option><option value="20" selected>top 20</option><option value="30">top 30</option></select>
-        <select id="rot-w" title="Portfolio construction (LEAN ideas)"><option value="equal" selected>equal weight</option><option value="inverse_vol">inverse volatility</option><option value="score">score weighted</option></select>
+        <select id="rot-sel" title="How coins are ranked"><option value="momentum" selected>momentum rank</option><option value="ml">ML rank (Qlib-style)</option></select>
+        <select id="rot-w" title="Portfolio construction (LEAN ideas)"><option value="equal" selected>equal weight</option><option value="inverse_vol">inverse volatility</option><option value="score">score weighted</option><option value="black_litterman">Black-Litterman</option></select>
         <button id="rot-run" class="btn">RUN ROTATION</button>
       </span></div>
     <div id="rot-kpis" class="muted" style="font-size:12px">Ranks the most liquid coins each week by their 7/14/21/28-day returns and holds the top k (Liu, Tsyvinski &amp; Wu). Press RUN ROTATION — it downloads ~60 coins of daily history (about 10 s).</div>
@@ -129,7 +302,7 @@
   </section>
   <section class="panel half">
     <div class="ph"><span><b>META-LABELING (ML FILTER)</b> <em>LightGBM · walk-forward · purged · bot's own bracket + fees</em></span>
-      <span class="tools"><select id="ml-strat" title="Strategy whose entries the model filters"></select><button id="ml-run" class="btn">EVALUATE FILTER</button></span></div>
+      <span class="tools"><select id="ml-strat" title="Strategy whose entries the model filters"></select><select id="ml-win" title="Training window (FreqAI-style adaptive retraining)"><option value="">all past trades</option><option value="60">last 60 trades</option><option value="120">last 120 trades</option></select><button id="ml-run" class="btn">EVALUATE FILTER</button></span></div>
     <div id="ml-out" class="muted" style="font-size:12px">Trains a gradient-boosting model only on past trades of the chosen strategy (on the coin and interval above) to predict which new entries hit target before stop, then checks out-of-sample whether taking only the model's picks beats taking every entry.</div>
   </section>
   <section class="panel" id="portfolio">
@@ -166,6 +339,13 @@
 <script src="/assets/lightweight-charts.standalone.production.js"></script>
 <script src="/lab.js"></script>
 <script src="/lab-discovery.js"></script>
+<script src="/lab-tools.js"></script>
+<script src="/lab-engines.js"></script>
+<script src="/lab-verdict.js"></script>
+<script src="/lab-audit.js"></script>
 <script src="/portfolio-lab.js"></script>
+<script src="/lab-repos.js"></script>
+<script src="/lab-signals.js"></script>
+<script src="/cmdbar.js"></script>
 </body>
 </html>

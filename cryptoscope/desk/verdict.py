@@ -181,8 +181,10 @@ def result_hash(pos: Sequence[int], metrics: Dict[str, Any]) -> str:
 
 
 def code_hash(fn: Callable) -> Optional[str]:
+    """Fingerprint of a strategy's source; for a variant, of its base strategy and its filter as well."""
     try:
-        return hashlib.sha256(inspect.getsource(fn).encode()).hexdigest()[:16]
+        parts = [f for f in (fn, getattr(fn, "base", None), getattr(fn, "on", None)) if f is not None]
+        return hashlib.sha256("".join(inspect.getsource(f) for f in parts).encode()).hexdigest()[:16]
     except (OSError, TypeError):
         return None
 

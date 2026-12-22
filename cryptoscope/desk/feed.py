@@ -27,8 +27,10 @@ def fetch_klines(symbol: str, interval: str = "1d", limit: int = 700, timeout: f
             req = Request(f"{base}/api/v3/klines?{query}", headers={"User-Agent": "ZILLERS-Desk/1.0"})
             with urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed https hosts
                 rows = json.loads(resp.read().decode("utf-8"))
+            # field 9 = taker buy base volume (aggressive buyers): the order-flow strategies need it
             return [{"open_time": r[0] / 1000.0, "open": float(r[1]), "high": float(r[2]), "low": float(r[3]),
-                     "close": float(r[4]), "volume": float(r[5])} for r in rows]
+                     "close": float(r[4]), "volume": float(r[5]),
+                     **({"taker_buy_volume": float(r[9])} if len(r) > 9 else {})} for r in rows]
         except Exception as exc:  # try the next host
             last_error = exc
     raise RuntimeError(f"Candles unavailable: {type(last_error).__name__}")

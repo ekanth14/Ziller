@@ -10,6 +10,10 @@ manual) is a controller with its own settings, editable live from the Bots page 
                 after fees; up to 33 % of NAV per order while it keeps it; 0.5 while it is losing
   scale_out     set by the learning agent: take half the profit at half-way to the target and move the stop to
                 break-even, when replays show that this beats the plain bracket for this strategy
+  pinned        the operator keeps this strategy trading in PAPER mode: the learning agent's decay rule shrinks it
+                to the minimum size instead of switching it off (outside PAPER the decay rule still switches it off)
+  off_by        who switched it off: "learning" (the decay rule; it switches it back on when the evidence clears, or
+                in PAPER mode for a probation at minimum size after retry_at) or "admin" (stays off until an admin)
 The market regime (work/runtime/regime.json, BTC jump model, learning/adapt.py) scales every budget down in a bear
 regime. RiskBot reads work/runtime/controllers.json before every entry (re-read when the file changes). A controller can only
 veto or shrink a trade; the account-wide limits still apply on top. A strategy with no entry runs with defaults.
@@ -26,7 +30,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 FILE = ROOT / "work" / "runtime" / "controllers.json"
-DEFAULT = {"enabled": True, "budget_pct": 1.0, "max_positions": 10, "symbols": [], "size_mult": 1.0, "scale_out": False}
+DEFAULT = {"enabled": True, "budget_pct": 1.0, "max_positions": 10, "symbols": [], "size_mult": 1.0, "scale_out": False,
+           "pinned": False}
 REGIME_FILE = ROOT / "work" / "runtime" / "regime.json"
 
 
@@ -76,8 +81,12 @@ class Controllers:
                 if not 0.25 <= v <= 2.0:
                     raise ValueError("size_mult must be between 0.25 and 2")
                 clean[k] = v
-            elif k == "scale_out":
+            elif k in ("scale_out", "pinned"):
                 clean[k] = bool(v)
+            elif k == "retry_at":
+                clean[k] = None if v is None else float(v)
+            elif k == "off_count":
+                clean[k] = max(0, min(int(v), 20))
             elif k == "auto_note":
                 clean[k] = str(v)[:300]
             elif k == "symbols":
@@ -87,6 +96,11 @@ class Controllers:
                 clean[k] = syms
             else:
                 raise ValueError(f"unknown setting {k}")
+        if "enabled" in clean:                     # remember who switched it off: learning can undo only its own
+            learning = str(by).startswith("learning")
+            clean["off_by"] = None if clean["enabled"] else ("learning" if learning else "admin")
+            if clean["enabled"] or not learning:
+                clean.setdefault("retry_at", None)
         with self._lock:
             data = self.all()
             data[strategy] = {**DEFAULT, **data.get(strategy, {}), **clean, "updated_at": time.time(), "by": str(by)[:80]}

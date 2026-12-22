@@ -269,3 +269,20 @@ img,canvas,svg{max-width:100%}
 @media (max-width:1400px){.chips{display:flex}}
 @media (max-width:600px){.chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}}
 @media (max-width:900px){.strip{position:static}}
+
+/* price alerts (book panel, section 4) */
+.al-form{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
+.al-form select,.al-form input{background:var(--panel2);color:var(--txt);border:1px solid var(--line);font:12px var(--mono);
+  padding:4px 6px;border-radius:3px;min-width:0}
+.al-form #al-level{width:110px}.al-form #al-note{flex:1 1 120px}
+
+/* learning agent (P&L page) */
+.lr-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 14px;font-size:12px;margin:6px 12px}
+.lr-kpis span{display:block;color:var(--muted);font-size:10px;letter-spacing:.06em}
+.lr-kpis b{font-family:var(--mono)}
+.lr-edge{margin:4px 12px 8px;font-size:12px}
+.lr-method{white-space:pre-wrap;font-size:11px;color:var(--muted);font-family:var(--mono);margin:6px 0}
+.lr-tag{font:700 10px var(--mono);letter-spacing:.05em;padding:2px 7px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+.lr-tag.ACTIVE{color:var(--red);border-color:rgba(255,93,125,.55)}.lr-tag.CAUTION{color:#ffc56b;border-color:rgba(255,197,107,.55)}
+.lr-tag.RETIRED{color:var(--muted)}.lr-tag.ok{color:var(--green);border-color:rgba(46,230,166,.5)}
+#learning td.wrap{white-space:normal;min-width:220px;max-width:460px}

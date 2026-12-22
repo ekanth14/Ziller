@@ -34,3 +34,11 @@ def test_only_fixed_drives_are_queried():
     assert mounts and all(len(m) == 3 and m.endswith(":\\") for m in mounts)
     import ctypes
     assert all(ctypes.windll.kernel32.GetDriveTypeW(m) == sm.DRIVE_FIXED for m in mounts)
+
+
+def test_subst_and_duplicate_volumes_are_listed_once():
+    """6 Dec: Android Studio's `subst Y: C:\...\Android\Sdk` showed C: twice on the System page."""
+    from cryptoscope.desk.system_monitor import _unique_volumes
+    serials = {"C:\\": 111, "D:\\": 222, "E:\\": 111, "Y:\\": 111, "Z:\\": None}
+    out = _unique_volumes(["C:\\", "D:\\", "E:\\", "Y:\\", "Z:\\"], lambda d: d == "Y:\\", serials.get)
+    assert out == ["C:\\", "D:\\", "Z:\\"]          # Y: subst skipped, E: same volume as C:, unknown serial kept

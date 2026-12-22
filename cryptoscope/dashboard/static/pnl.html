@@ -10,14 +10,17 @@
   .pnl{display:grid;gap:14px;padding:16px 18px;grid-template-columns:repeat(12,minmax(0,1fr))}
   .pnl>.panel{grid-column:span 6}
   .pnl>.span12{grid-column:1/-1}.pnl>.span8{grid-column:span 8}.pnl>.span4{grid-column:span 4}
-  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
-  .kpi{border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px 12px;background:var(--panel2)}
+  /* Cards: never hide digits. 200px min keeps "-₹1,50,93,197.58" on one line at the clamp floor; a value that
+     still does not fit (very narrow screens) wraps at a digit group instead of being cut off with an ellipsis. */
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+  .kpi{border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px 12px;background:var(--panel2);min-width:0}
   .kpi .k{color:var(--muted);font-size:10px;letter-spacing:.08em}
-  .kpi{min-width:0}
-  .kpi .v{font:800 clamp(15px,1.45vw,21px)/1.25 var(--mono);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .kpi .s{color:var(--muted);font-size:11px;font-family:var(--mono)}
+  .kpi .v{font:800 clamp(14px,1.15vw,19px)/1.25 var(--mono);margin-top:4px;overflow-wrap:anywhere;letter-spacing:-.02em}
+  .kpi .s{color:var(--muted);font-size:11px;font-family:var(--mono);overflow-wrap:anywhere}
   .kpi.hero{background:linear-gradient(160deg,rgba(255,255,255,.07),rgba(20,21,25,.6))}
-  .kpi.hero .v{font-size:clamp(18px,1.9vw,28px)}
+  .kpi.hero .v{font-size:clamp(16px,1.3vw,22px)}
+  .dl-tbl td.ev{font-size:11px}
+  .dl-tbl .prev{font-size:10px;color:var(--muted);margin-left:4px}
   .periods{display:flex;flex-wrap:wrap;gap:8px}
   .periods div{flex:1 1 110px;border:1px solid var(--line);border-radius:var(--radius-sm);padding:8px 10px}
   .periods span{display:block;color:var(--muted);font-size:10px;letter-spacing:.08em}
@@ -73,6 +76,12 @@
     <div class="tbl-wrap"><table class="tbl" id="open"></table></div>
   </section>
 
+  <section class="panel span12" id="daily-log-panel">
+    <div class="ph"><span><b>DAILY</b> <em id="dl-meta">one row per day · closed fleet trades, fees and your sign-in / sign-out times</em></span></div>
+    <div class="tbl-wrap"><table class="tbl dl-tbl" id="daily-log"></table></div>
+    <p class="muted" id="dl-note" style="margin:6px 12px;font-size:11px"></p>
+  </section>
+
   <section class="panel">
     <div class="ph"><span><b>P&amp;L BY COIN</b></span></div>
     <div class="tbl-wrap"><table class="tbl" id="bysym"></table></div>
@@ -89,6 +98,75 @@
   <section class="panel">
     <div class="ph"><span><b>PAPER BOTS</b> <em>grid / DCA</em></span><a href="/bots" class="muted">manage →</a></div>
     <div class="tbl-wrap"><table class="tbl" id="bots"></table></div>
+  </section>
+
+  <section class="panel span12">
+    <div class="ph"><span><b>RISK OF RUIN</b> <em>Monte Carlo · 2,000 random reorderings of your own trades, 100 trades ahead</em></span></div>
+    <div class="statgrid" id="ruin"></div>
+    <p class="muted" id="ruin-note" style="margin:6px 12px;font-size:11px">Shows how much luck alone can move the result with the same
+      trades; it is not a forecast.</p>
+  </section>
+  <section class="panel span12" id="fund">
+    <div class="ph"><span><b>FUND PROFILE</b> <em>positions, order size, liquidity and cost bar fitted to the account size · veto / shrink only</em></span>
+      <span class="tools"><label class="muted" style="font-size:11px">what if NAV $ <input id="fund-nav" type="number" min="1" step="100" style="width:110px"></label>
+        <button id="fund-run" class="btn">RECOMPUTE</button></span></div>
+    <div class="statgrid" id="fund-kpis"><span class="muted">loading…</span></div>
+    <p class="muted" id="fund-notes" style="margin:6px 12px;font-size:11.5px"></p>
+    <div class="ph sub"><span><b>SAME COINS AT OTHER FUND SIZES</b></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="fund-ladder"></table></div>
+    <div class="ph sub"><span><b>PER COIN AT THIS SIZE</b> <em>largest order the coin's liquidity allows · round-trip cost incl. fees, spread, impact</em></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="fund-coins"></table></div>
+    <details class="how"><summary>How the fund profile works</summary><pre class="lr-method" id="fund-method"></pre></details>
+  </section>
+  <section class="panel span12" id="port">
+    <div class="ph"><span><b>PORTFOLIO RISK</b> <em>PORT · open positions · 30 days of 1h bars · report only</em></span>
+      <span class="tools"><button id="port-run" class="btn">REFRESH</button></span></div>
+    <div class="statgrid" id="port-kpis"><span class="muted">loading…</span></div>
+    <div class="ph sub"><span><b>WHERE THE RISK SITS</b> <em>risk share = share of portfolio variance · compare with the money share</em></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="port-tbl"></table></div>
+    <details class="how"><summary>How portfolio risk is measured</summary><pre class="lr-method" id="port-method"></pre></details>
+  </section>
+  <section class="panel span12" id="markouts">
+    <div class="ph"><span><b>MARKOUTS</b> <em>price after each entry fill · are entries adversely selected? · report only</em></span>
+      <span class="tools"><button id="mo-run" class="btn">MEASURE</button></span></div>
+    <p id="mo-verdict" class="lr-edge"><span class="muted">press MEASURE (fetches 1m bars around each entry)</span></p>
+    <div class="tbl-wrap"><table class="tbl" id="mo-sum"></table></div>
+    <div class="ph sub"><span><b>BY COIN</b> <em>5-minute markout, worst first</em></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="mo-coins"></table></div>
+    <details class="how"><summary>How markouts are measured</summary><pre class="lr-method" id="mo-method"></pre></details>
+  </section>
+  <section class="panel">
+    <div class="ph"><span><b>BY ENTRY HOUR</b> <em>UTC hour each trade was opened</em></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="byhour"></table></div>
+  </section>
+  <section class="panel">
+    <div class="ph"><span><b>BY WEEKDAY</b> <em>UTC day each trade was opened</em></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="byday"></table></div>
+  </section>
+  <section class="panel span12" id="learning">
+    <div class="ph"><span><b>LEARNING AGENT</b> <em>scores every past decision · learns veto / half-size lessons · retires them when they stop being true</em></span>
+      <span class="tools"><span class="muted" id="lr-when" style="font-size:11px"></span> <button id="lr-run" class="btn">RUN REVIEW NOW</button></span></div>
+    <div id="lr-kpis" class="lr-kpis"><span class="muted">loading…</span></div>
+    <p id="lr-edge" class="lr-edge"></p>
+    <div class="ph sub"><span><b>LESSONS</b> <em>ACTIVE = RiskBot vetoes matching entries · CAUTION = half size · RETIRED = no longer true</em></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="lr-lessons"></table></div>
+    <div class="ph sub"><span><b>WATCHING</b> <em>losing contexts without enough evidence yet</em></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="lr-watch"></table></div>
+    <div class="ph sub"><span><b>GATE AUDIT</b> <em>what the existing vetoes blocked · report only, gates are never loosened automatically</em></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="lr-gates"></table></div>
+    <div class="ph sub"><span><b>SELF-IMPROVING</b> <em>edge sizer · decay shut-off · market regime · scale-out · daily scalper search</em></span>
+      <span class="muted" id="lr-regime" style="font-size:11px"></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="lr-adapt"></table></div>
+    <p class="muted" id="lr-scalp" style="margin:6px 12px;font-size:11px"></p>
+    <div class="ph sub"><span><b>WHAT CHANGED</b></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="lr-changes"></table></div>
+    <details class="how"><summary>How the learning agent works</summary><pre class="lr-method" id="lr-method"></pre></details>
+  </section>
+
+  <section class="panel span12">
+    <div class="ph"><span><b>INDIA TAX VIEW</b> <em>crypto (VDA) rules · s.115BBH 30% + cess · s.194S 1% TDS · estimate, not tax advice</em></span></div>
+    <div class="tbl-wrap"><table class="tbl" id="tax"></table></div>
+    <p class="muted" id="tax-note" style="margin:6px 12px;font-size:11px"></p>
   </section>
 
   <section class="panel span12">
@@ -110,5 +188,9 @@
 <footer class="foot"><span class="foot-brand"><img src="/assets/z-emblem-large.png" alt="" width="18" height="14"> ZILLERS · quant trading terminal</span><span>Paper &amp; testnet P&amp;L · refreshes every 15 s · no investment advice</span></footer>
 <script src="/assets/lightweight-charts.standalone.production.js"></script>
 <script src="/pnl.js"></script>
+<script src="/learning.js"></script>
+<script src="/fund.js"></script>
+<script src="/pnl-risk.js"></script>
+<script src="/cmdbar.js"></script>
 </body>
 </html>

@@ -96,6 +96,7 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         self.depth = fill_model.DepthSource() if self.fill_realism else None
         self.spread_skips = 0
         self.thin_book_skips = 0
+        self.price_gap_skips = 0
         self.maker_unfilled = 0
         self._maker_pending: set = set()
         self._maker_filled: Dict[str, float] = {}
@@ -396,6 +397,13 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         if symbol != intent.symbol:
             self.halt_state.halt('Approved symbol conflicts with trade intent',self.name)
             return
+        if self.mode == "TESTNET" and side == "BUY":
+            # Before the position checks below: nothing may slip in between them and the order while this one waits.
+            gap = await asyncio.to_thread(self.testnet_gap_reason, intent)
+            if gap:
+                self.price_gap_skips += 1
+                logger.warning("[%s] Skipping %s entry, no order sent: %s", self.name, symbol, gap)
+                return
         if symbol in self.active_positions:
             # Backstop for RiskBot's one-position-per-coin gate: a second entry would overwrite the tracked
             # position, orphaning the earlier fills from their stop and target.
@@ -811,6 +819,7 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
             "watchdog_grace_active": self.watchdog_grace_start is not None,
             "watchdog_grace_sec": self.watchdog_grace_sec,
             "halted": self.halt_state.snapshot()['halted'],
+            "price_gap_skips": self.price_gap_skips,
             "exchange_cooldown_seconds": max(0.0, round(self.binance_client.retry_after_monotonic - time.monotonic(), 1)),
             "seconds_since_exchange_reconcile": round(time.time() - self.last_exchange_reconciliation, 1),
         }

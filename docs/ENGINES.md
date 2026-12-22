@@ -15,6 +15,8 @@ it after a time limit. **Research and paper only: no engine holds keys or places
 | PICK MM PAIRS | [KalshiMarketMaker](https://github.com/rodlaf/KalshiMarketMaker)'s market selection | Which liquid pairs could pay two maker fees at all? |
 | TRAIN PPO | [TensorTrade](https://github.com/tensortrade-org/tensortrade) 1.0.4 + Stable-Baselines3 PPO | Does a reinforcement-learning agent beat buy-and-hold on bars it never saw, across seeds? |
 | CHRONOS FORECAST | [Chronos-Bolt](https://huggingface.co/amazon/chronos-bolt-small) (chronos-forecasting 2.3.2, CPU torch) | Does a pretrained time-series model call the next bars better than a coin flip? |
+| FORECAST (model select) | [TimesFM 2.5](https://huggingface.co/google/timesfm-2.5-200m-pytorch) (timesfm 3.0.2, same environment) | The same question, asked of a second, independent foundation model |
+| FORECAST (model select) | [Kronos](https://github.com/shiyu-coder/Kronos) small / mini (own environment, pinned commit) | The same question, asked of a model pretrained on K-lines (OHLCV) rather than on one price series |
 
 Set up (or repair) the environments: `python scripts/setup_engines.py` (all) or `python scripts/setup_engines.py
 vectorbt nautilus`. It uses `uv` when available (Python 3.12), installs the pinned versions from
@@ -88,8 +90,61 @@ First run (BTCUSDT 1h, 6 bars, 294 forecasts):
 - rank IC 0.16; error 3.7 % worse than no change; the 80 % band held 78 %;
 - the rule made +3.9 % in 22 trades while buy-and-hold lost 13.9 %.
 
+## TimesFM 2.5 forecasts (same worker, added 2026-12-05)
+Google's google/timesfm-2.5-200m-pytorch (200M parameters, Apache-2.0) is the second forecaster. It runs in the
+`chronos` environment (`timesfm==3.0.2` needs only numpy, torch, safetensors and huggingface_hub, which Chronos
+already pins), and its weights download into `work/engines/hf`. `workers/chronos_forecast.py` chooses the model
+from `model`, so both go through the same rolling-origin code and give the same report. Call it with
+`jobs.timesfm_forecast(...)` or `jobs.chronos_forecast(..., model=jobs.TIMESFM)`. `jobs.FORECAST_MODELS` lists the
+models allowed. TimesFM 3.0's weights are licensed for non-commercial use only, so they are not used here.
+
+Settings: context 512, `normalize_inputs`, the continuous quantile head, flip invariance (each batch is forecast
+twice, once on the series and once on its mirror), no quantile crossing and no `torch.compile` (that needs a C
+compiler). q10 / q50 / q90 are the model's 0.1 / 0.5 / 0.9 deciles. TimesFM 2.5 came out in Sep 2025, so 2026
+bars cannot be in its training data.
+
+The dashboard's `/api/lab/engine?kind=chronos` route takes a `model` parameter (checked against
+`jobs.FORECAST_MODELS`); the Lab's model select sends it.
+
+First run, same 999 closed BTCUSDT 1h bars for both. Forecasts 6 bars ahead from 294 origins, 2026-11-23 04:00 to
+2026-12-05 09:00 UTC. 10 bp fee.
+
+| | Chronos-Bolt small | TimesFM 2.5 200M |
+|---|---|---|
+| Direction right (p vs coin flip, n = 49) | 54.8 % (p 0.28) | 45.9 % (p 0.80) |
+| Rank IC | +0.11 | −0.09 |
+| Error vs no change | 8.7 % worse | 8.3 % worse |
+| Close inside the 80 % band | 74 % | 80 % |
+| Long-only rule (buy-and-hold −28.0 %) | −19.5 %, 23 trades, 39 % won | −16.8 %, 19 trades, 37 % won |
+| Latest median 6 bars on (last close 42,266) | 43,572 (band 41,015 – 45,558) | 42,241 (band 38,248 – 45,820) |
+| Run time on this CPU | 16 s | 206 s |
+
+Neither model calls direction better than a coin flip, and neither beats a no-change forecast. TimesFM's band
+held 80 % of closes, exactly where an 80 % band should be, but its direction calls ran the wrong way (rank IC
+below 0). In a falling market (39 % of windows went up), both rules lost less than buy-and-hold because they were
+often out of the market, not because they had an edge. TimesFM's median stays near the last close, while
+Chronos's median sits 3 % above it. The two models disagree, which is reason enough not to trade on either
+forecast alone.
+
 ## Tests
+`tests/test_timesfm_forecast.py`: the model allow-list, a synthetic TimesFM run that must give Chronos's report
+keys on the same origins, and a real BTCUSDT 1h run (skips offline or without the environment / weights).
 `tests/test_research_engines.py`: Avellaneda-Stoikov formulas, κ fit, market selection, the Lab plan and trade
 comparison and the credential stripping run everywhere; VectorBT, NautilusTrader and HftBacktest runs (synthetic
 candles and a synthetic order-book recording, no network) run when their environment exists; the PPO run also
 needs `ZILLERS_SLOW_TESTS=1`.
+
+
+## Kronos forecasts (same worker, engine `kronos`, added 2026-12-06)
+[Kronos](https://github.com/shiyu-coder/Kronos) (MIT) is a foundation model for candlesticks: it tokenises the whole
+OHLCV bar, not one price series. It is not on PyPI, so `runner.ENGINES["kronos"]` downloads the GitHub source at a
+pinned commit (`67b630e6…`) from codeload.github.com only, unpacks just its `model/` package into
+`work/environments/kronos/kronos_src` (with a zip-slip check), and installs torch, pandas, einops, huggingface_hub
+and safetensors at pinned versions. Weights: NeoQuasar/Kronos-small (with Kronos-Tokenizer-base) or Kronos-mini
+(with Kronos-Tokenizer-2k), downloaded into `work/engines/hf`.
+
+Install once (downloads torch and the source; the weights come on the first forecast):
+`python scripts/setup_engines.py kronos`. Then choose **Kronos small** or **Kronos mini** in the Lab's forecast
+model select. Kronos samples paths, so each origin draws 8 seeded paths and q10 / q50 / q90 are their quantiles;
+the report (pinball loss vs naive, hit rate, coverage) is the same as for Chronos and TimesFM. It is slower:
+120 origins at most, one-hour timeout. Like the other forecasters it is research only and never trades.

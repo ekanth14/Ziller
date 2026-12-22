@@ -77,6 +77,16 @@ class OrchestratorEngine:
             lessons=None if os.environ.get("ZILLERS_LESSONS", "1") == "0" else
             __import__("cryptoscope.learning.guard", fromlist=["LessonGuard"]).LessonGuard(self.work_dir / "lessons.json"),
         )
+        # The debate bot runs the risk bot's deterministic pre-checks (already held, max positions, loss breakers,
+        # protections, market filters) BEFORE the slow LLM debate. It was created first and never got the risk bot,
+        # so every intent was debated (~8 s of CPU LLM each) and only then vetoed.
+        self.debate_bot.risk_bot = self.risk_bot
+        # TESTNET (test money): ACTIVE lessons halve the size instead of vetoing, so the fleet trades and the lessons
+        # are tested against real fills. Operator's choice of 6 Dec; ZILLERS_TESTNET_LESSON_SHRINK=0 restores the veto.
+        self.risk_bot.lessons_shrink_only = (self.mode == "TESTNET"
+                                             and os.environ.get("ZILLERS_TESTNET_LESSON_SHRINK", "1") != "0")
+        if self.risk_bot.lessons_shrink_only:
+            logger.warning("TESTNET: ACTIVE lessons shrink entries x0.5 instead of vetoing them")
         # Paper test mode (python -m cryptoscope.execution.paper_capital --test-mode on): PAPER only, lifts entry caps
         # and filters (incl. loss breakers and debate vetoes) so strategies can be tested; each trade's stop, the kill
         # switch and the LIVE lock stay. See paper_test_mode.py.
@@ -84,6 +94,22 @@ class OrchestratorEngine:
         self.paper_test_mode = _ptm.applies(self.mode, _pc.is_test_mode())
         if self.paper_test_mode:
             logger.warning("PAPER TEST MODE: %s", "; ".join(_ptm.relax(self.risk_bot, self.debate_bot, len(self.symbols))))
+        # Fund-size profile (execution/fund_profile.py): fit positions, order size, liquidity and costs to the NAV.
+        # ZILLERS_FUND_PROFILE=report shows it without applying it; =off leaves RiskBot exactly as before.
+        if os.environ.get("ZILLERS_FUND_PROFILE", "apply").lower() not in ("off", "0"):
+            try:
+                from cryptoscope.execution.fund_profile import FundGate, apply_start
+                gate = FundGate(self.work_dir / "fund_market.json")
+                self.risk_bot.fund_gate = gate
+                self.risk_bot.fund_test_mode = bool(self.paper_test_mode)
+                self.risk_bot.fund_coins = list(self.symbols)
+                if gate.mode == "apply":
+                    prof = gate.profile(self.risk_bot.current_nav, True, self.symbols)
+                    changes = apply_start(self.risk_bot, prof, bool(self.paper_test_mode))
+                    logger.warning("FUND PROFILE %s ($%.0f): %s", prof["tier"], prof["nav"],
+                                   "; ".join(changes + prof["notes"]) or "no change")
+            except Exception as exc:          # the profile is an add-on: never stop the fleet over it
+                logger.warning("fund profile unavailable: %s", exc)
         self.execution_bot = ExecutionBot(
             self.bus,
             mode=self.mode,
@@ -92,6 +118,8 @@ class OrchestratorEngine:
         )
         # same controllers as RiskBot: per-strategy scale-out switch set by the learning agent (learning/adapt.py)
         self.execution_bot.controllers = self.risk_bot.controllers
+        if self.mode == "TESTNET":
+            self.risk_bot.venue_gap = self.execution_bot.testnet_gap_reason
         self.journal_bot = JournalBot(
             self.bus,
             db_path=str(self.work_dir / "trading_journal.db")
@@ -110,6 +138,11 @@ class OrchestratorEngine:
                                       execution_bot=self.execution_bot, risk_bot=self.risk_bot,
                                       queue=CommandQueue(self.work_dir / "fleet_commands.db"),
                                       control_file=self.work_dir / "fleet_control.json")
+        # Every bot's health goes to work/runtime/fleet_health.json (every 5 s) for the dashboard's LIVE page.
+        self.command_bot.health_source = self.supervisor.get_system_health
+        # Spot, one position per coin: a coin already held (or kept only to manage its exit) gets no new proposal,
+        # so no debate is spent on an order the risk bot must refuse.
+        self.strategy_bot.entry_block = self.entry_block
 
         # Register bots with supervisor watchdog
         for bot in [
@@ -153,6 +186,7 @@ class OrchestratorEngine:
         self._running = True
         # Positions restored from disk count toward the risk bot's open-position and per-coin limits.
         self.risk_bot.seed_open_positions(self.execution_bot.active_positions)
+        self.watch_held_positions()
 
         # Start supervisor first
         await self.supervisor.start()
@@ -177,6 +211,31 @@ class OrchestratorEngine:
         await self.notifier_bot.announce(
             f"🤖 <b>Autotrader fleet online</b>\nMode: <b>{self.mode}</b> · Symbols: {', '.join(self.symbols)}\n"
             "You will get a message for every fill, every closed position and every halt.")
+
+    def watch_held_positions(self) -> list:
+        """Keep every coin this fleet holds on the data bot's list, so its stop, target and time limit are enforced.
+
+        A restart (or the autopilot) starts the fleet with a fresh coin list. Positions restored from disk on coins
+        outside that list used to get no price updates at all: their exits never fired (positions sat days past a
+        0.8 % stop). Such coins are watched exit-only: no new entries, and the command bot drops them once flat."""
+        added = []
+        for sym in list(self.execution_bot.active_positions):
+            if sym not in self.data_bot.symbols:
+                self.data_bot.symbols.append(sym)
+                self.data_bot.exit_only.add(sym)
+                added.append(sym)
+        if added:
+            logger.warning("[OrchestratorEngine] Watching %d held coin(s) outside the coin list, exits only: %s",
+                           len(added), ", ".join(added))
+        return added
+
+    def entry_block(self, symbol: str) -> Optional[str]:
+        """Why a new long in `symbol` would be pointless now (None = allowed)."""
+        if symbol in self.data_bot.exit_only:
+            return "exit only (dropped from the coin list while held)"
+        if symbol in self.execution_bot.active_positions:
+            return "already held (one position per coin)"
+        return None
 
     async def stop(self) -> None:
         """Clean shutdown of all bots, bus, and gateways."""

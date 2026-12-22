@@ -6,8 +6,9 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const dur = s => s == null ? '—' : s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h` : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : `${Math.floor(s / 60)}m ${s % 60}s`;
 const lvl = p => p >= 90 ? 'hot' : p >= 70 ? 'warn' : '';
 const kv = rows => rows.map(([k, v]) => `<span>${esc(k)}</span><span>${v}</span>`).join('');
-const gauge = (label, p, right) => `<div class="gauge"><div class="lab"><span>${label}</span><span>${right ?? (p == null ? '—' : p.toFixed(1) + '%')}</span></div>` +
-  `<div class="track"><div class="fill ${lvl(p || 0)}" style="width:${Math.min(100, p || 0)}%"></div></div></div>`;
+// inverse: a full bar is good (battery charge), so colour by how empty it is
+const gauge = (label, p, right, inverse) => `<div class="gauge"><div class="lab"><span>${label}</span><span>${right ?? (p == null ? '—' : p.toFixed(1) + '%')}</span></div>` +
+  `<div class="track"><div class="fill ${lvl(inverse ? 100 - (p || 0) : (p || 0))}" style="width:${Math.min(100, p || 0)}%"></div></div></div>`;
 const msCls = ms => ms == null ? 'bad' : ms > 800 ? 'warn' : 'ok';
 const state = {user: null};
 
@@ -30,7 +31,7 @@ function render(m) {
   const b = h.battery;
   $('mem').innerHTML = gauge(`RAM ${h.memory.used_gb} / ${h.memory.total_gb} GB`, h.memory.percent) + gauge('Swap', h.memory.swap_percent) +
     h.disks.map(d => gauge(`Disk ${esc(d.mount)} ${d.used_gb} / ${d.total_gb} GB`, d.percent)).join('') +
-    (b ? gauge(`Battery ${b.plugged ? '· charging' : '· on battery'}${b.secs_left ? ' · ' + dur(b.secs_left) + ' left' : ''}`, b.percent) : '');
+    (b ? gauge(`Battery ${b.plugged ? '· charging' : '· on battery'}${b.secs_left ? ' · ' + dur(b.secs_left) + ' left' : ''}`, b.percent, undefined, true) : '');
   const p = h.process, n = h.network;
   $('net').innerHTML = kv([['Upload', `${n.sent_kbps ?? '—'} KB/s`], ['Download', `${n.recv_kbps ?? '—'} KB/s`],
     ['Sent / recv', `${n.sent_mb} / ${n.recv_mb} MB`], ['Errors / drops', `${n.errors} / ${n.drops}`],
@@ -54,11 +55,33 @@ function render(m) {
       `<td class="muted">${t.source_latencies ? Object.entries(t.source_latencies).map(([s, v]) => `${esc(s)} ${v == null ? '—' : Math.round(v) + 'ms'}`).join(' · ') : '—'}</td></tr>`).join('');
   const a = m.ai || {};
   $('ai').innerHTML = kv([['Ollama', `<span class="${a.status === 'available' ? 'ok' : 'bad'}">${esc(a.status)}</span> ${esc(a.model || '')}`],
+    ...(a.why ? [['Why Ollama is down', `<span class="warn">${esc(a.why)}</span>`]] : []),
     ['Ollama role', esc(a.role || '')], ['Tier-2 classifier (local)', `${esc(a.laya?.status)} · checkpoint ${a.laya?.checkpoint_loaded ? 'loaded' : 'missing'}`],
     ['Tier-2 evaluations', a.laya?.evaluations ?? 0], ['SMC Tier 1', '<span class="ok">in-process</span>'],
     ['Committee + formula ensemble', '<span class="ok">in-process</span>'], ['THX-02 + Laya (real models)', 'sidecar · see START ALL'], ['C++ kernels', 'Python fallback if blocked']]);
+  renderRouter(m.llm_router);
   renderFleet(m.fleet);
   $('live-dot').className = 'dot'; $('live-label').textContent = 'LIVE';
+}
+
+function renderRouter(r) {
+  if (!r || !$('llm-providers')) return;
+  const cap = (used, lim) => lim ? `${used} / ${lim}` : `${used}`;
+  $('llm-routes').innerHTML = Object.entries(r.routes || {}).map(([role, steps]) => `${esc(role)}: ${esc(steps.join(' → ') || 'none')}`).join(' · ')
+    + (r.day ? ` · ${esc(r.day)} UTC` : '');
+  $('llm-providers').innerHTML = '<tr><th>PROVIDER</th><th>KEY</th><th>MODEL</th><th class="num">REQ TODAY</th><th class="num">REQ / MIN</th>'
+    + '<th class="num">TOKENS TODAY</th><th class="num">ERRORS</th><th class="num">LATENCY</th><th>STATE</th></tr>'
+    + (r.providers || []).map(p => {
+      const t = p.today || {}, l = p.limits || {}, tok = (t.tokens_in || 0) + (t.tokens_out || 0);
+      const st = !p.configured ? '<span class="muted">off · no key</span>'
+        : p.cooldown_s > 0 ? `<span class="warn">cooling ${p.cooldown_s}s</span>`
+        : (l.rpd && t.requests >= l.rpd) || (l.tpd && tok >= l.tpd) ? '<span class="bad">daily budget used</span>'
+        : p.in_order ? '<span class="ok">ready</span>' : '<span class="muted">not in order</span>';
+      return `<tr title="${esc(p.note)}"><td>${esc(p.label)}</td><td>${p.configured ? '<span class="ok">set</span>' : `<span class="muted">${esc(p.key_env)}</span>`}</td>`
+        + `<td class="muted">${esc(p.model)}</td><td class="num">${cap(t.requests || 0, l.rpd)}</td><td class="num">${cap(p.last_minute || 0, l.rpm)}</td>`
+        + `<td class="num">${cap(tok.toLocaleString(), l.tpd ? l.tpd.toLocaleString() : 0)}</td><td class="num">${t.errors || 0}${p.last_error ? ` <span class="muted">${esc(p.last_error)}</span>` : ''}</td>`
+        + `<td class="num">${p.last_latency_ms == null ? '—' : Math.round(p.last_latency_ms) + 'ms'}</td><td>${st}</td></tr>`;
+    }).join('');
 }
 
 function renderFleet(f) {

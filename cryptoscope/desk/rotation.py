@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 LOOKBACKS = (7, 14, 21, 28)
+WEIGHTINGS = ("equal", "inverse_vol", "score", "black_litterman")
 
 
 def _pct_ranks(values: Dict[str, float]) -> Dict[str, float]:
@@ -34,16 +35,28 @@ def rotation_backtest(closes: Dict[str, Sequence[Optional[float]]], btc: Sequenc
                       k: int = 3, rebalance_days: int = 7, fee_bps: float = 10.0, gate_sma: int = 50,
                       lookbacks: Sequence[int] = LOOKBACKS, oos_split: float = 0.7,
                       dollar_volume: Optional[Dict[str, Sequence[Optional[float]]]] = None,
-                      top_liquid: Optional[int] = None, weighting: str = "equal") -> Dict[str, Any]:
+                      top_liquid: Optional[int] = None, weighting: str = "equal", selection: str = "momentum") -> Dict[str, Any]:
     """`closes[sym]` and `btc` are aligned daily closes over `times` (None before a coin listed).
 
     With `dollar_volume` + `top_liquid`, the tradable universe at each rebalance is the `top_liquid` coins
     by trailing 30-day dollar volume AT THAT DATE (point-in-time), not by the current volume.
 
     `weighting` (QuantConnect LEAN portfolio-construction ideas): "equal" (EqualWeighting), "inverse_vol"
-    (naive risk parity: weight ~ 1 / 20-day volatility) or "score" (ConfidenceWeighted: weight ~ rank score)."""
-    if weighting not in {"equal", "inverse_vol", "score"}:
-        raise ValueError("weighting must be equal, inverse_vol or score")
+    (naive risk parity: weight ~ 1 / 20-day volatility), "score" (ConfidenceWeighted: weight ~ rank score) or
+    "black_litterman" (core/quant/black_litterman.py): prior = the held coins' 30-day dollar-volume weights (a market-cap
+    proxy) through 60-day covariance; views = each coin's momentum score as an absolute weekly-return view
+    (score 0.5 = no view, 1.0 = +1 weekly sd) at 50 % confidence; long-only, fully invested."""
+    if weighting not in WEIGHTINGS:
+        raise ValueError("weighting must be equal, inverse_vol, score or black_litterman")
+    # `selection`: "momentum" (the rules above) or "ml" (cryptoscope/desk/ml_ranker.py, Qlib-style LightGBM ranking
+    # trained only on finished past rebalances; momentum is used until it has enough samples)
+    if selection not in ("momentum", "ml"):
+        raise ValueError("selection must be momentum or ml")
+    ranker = None
+    if selection == "ml":
+        from cryptoscope.desk.ml_ranker import Ranker, features as ml_features
+        ranker = Ranker(horizon=rebalance_days)
+    ml_used = 0
     from core.quant.metrics_extra import full_report
     syms = list(closes)
     T, fee, start = len(times), fee_bps / 10000, max(max(lookbacks), gate_sma)
@@ -73,9 +86,18 @@ def rotation_backtest(closes: Dict[str, Sequence[Optional[float]]], btc: Sequenc
                     if all(s in pr for pr in per_lb):
                         scores[s] = sum(pr[s] for pr in per_lb) / len(per_lb)
                 ranked = [s for s in sorted(scores, key=lambda s: -scores[s]) if sum(avg_ret[s]) / len(avg_ret[s]) > 0]
+                if ranker is not None:
+                    feats = {s: f for s in pool for f in [ml_features(closes[s], (dollar_volume or {}).get(s), t)] if f}
+                    pred = ranker.predict(feats)
+                    if pred:
+                        ml_used += 1
+                        scores = pred
+                        ranked = [s for s in sorted(pred, key=lambda s: -pred[s]) if pred[s] >= 0.5]
                 keep = [s for s in w if s in ranked[:2 * k]]
                 target = (keep + [s for s in ranked if s not in keep])[:k]
-            new_w = _weights(target, weighting, closes, t, scores if btc_ok else {})
+            if ranker is not None:                         # learn from every rebalance, gated or not
+                ranker.observe(t, {s: f for s in syms for f in [ml_features(closes[s], (dollar_volume or {}).get(s), t)] if f}, closes)
+            new_w = _weights(target, weighting, closes, t, scores if btc_ok else {}, dollar_volume)
             turnover = sum(abs(new_w.get(s, 0) - w.get(s, 0)) for s in set(w) | set(new_w))
             for s in set(w) - set(new_w):                      # exits -> per-trade return
                 trade_rets.append(closes[s][t] / opened.pop(s) * (1 - fee) ** 2 - 1)
@@ -119,7 +141,7 @@ def rotation_backtest(closes: Dict[str, Sequence[Optional[float]]], btc: Sequenc
               "positive_oos_after_fees": (oos.get("total_return") or 0) > 0}
     return {"params": {"k": k, "rebalance_days": rebalance_days, "fee_bps": fee_bps, "gate_sma": gate_sma,
                        "lookbacks": list(lookbacks), "universe": syms, "top_liquid": top_liquid,
-                       "weighting": weighting},
+                       "weighting": weighting, "selection": selection, "ml_rebalances": ml_used},
             "full": stats(rets, curve), "oos": oos, "oos_metrics": extra, "entries": entries, "oos_entries": oos_entries,
             "checks": checks, "passes": all(checks.values()),
             "curve": [{"time": times[start + i], "equity": round(v, 6)} for i, v in enumerate(curve)],
@@ -129,9 +151,38 @@ def rotation_backtest(closes: Dict[str, Sequence[Optional[float]]], btc: Sequenc
             "last_holdings": holdings_log[-1] if holdings_log else None}
 
 
-def _weights(target: List[str], weighting: str, closes, t: int, scores: Dict[str, float]) -> Dict[str, float]:
+def _black_litterman(target: List[str], closes, t: int, scores: Dict[str, float], dollar_volume) -> Optional[Dict[str, float]]:
+    """Black-Litterman weights for the coins the rotation selected (None when the data is too short)."""
+    from core.quant.black_litterman import allocate
+    if len(target) < 2:
+        return None
+    n = 60
+    cols = []
+    for s in target:
+        px = [closes[s][i] for i in range(t - n, t + 1)]
+        if any(v is None or v <= 0 for v in px):
+            return None
+        cols.append([px[i] / px[i - 1] - 1 for i in range(1, len(px))])
+    R = [list(r) for r in zip(*cols)]
+    if dollar_volume:
+        mkt = [sum(v for v in dollar_volume[s][max(0, t - 29):t + 1] if v) or 1.0 for s in target]
+    else:
+        mkt = [1.0] * len(target)
+    weekly_sd = [(sum(x * x for x in c) / len(c)) ** 0.5 * 7 ** 0.5 for c in cols]
+    views = {i: (2 * scores.get(s, 0.5) - 1) * weekly_sd[i] / 7 for i, s in enumerate(target)}   # per-day view
+    out = allocate(R, mkt, views, {i: 0.5 for i in views}, fully_invested=True)
+    return {s: w for s, w in zip(target, out["weights"]) if w > 1e-6}
+
+
+def _weights(target: List[str], weighting: str, closes, t: int, scores: Dict[str, float],
+             dollar_volume=None) -> Dict[str, float]:
     if not target:
         return {}
+    if weighting == "black_litterman":
+        bl = _black_litterman(target, closes, t, scores, dollar_volume)
+        if bl:
+            return bl
+        weighting = "equal"                                   # too little history: equal weight
     if weighting == "inverse_vol":
         raw = {}
         for s in target:
@@ -151,13 +202,13 @@ _CACHE: Dict[tuple, tuple] = {}
 
 
 def run_rotation(n: int = 20, k: int = 3, days: int = 1000, fee_bps: float = 10.0, pool_size: int = 60,
-                 weighting: str = "equal",
+                 weighting: str = "equal", selection: str = "momentum",
                  tickers: Optional[Callable[[], list]] = None, klines: Optional[Callable[..., list]] = None) -> Dict[str, Any]:
     """Fetch the universe from Binance (daily klines) and run the backtest. Cached for an hour."""
     from cryptoscope.desk.feed import fetch_klines
     from cryptoscope.desk.scanner import LEVERAGED, STABLE_BASES, fetch_24h_tickers
     from cryptoscope.trading_universe import excluded_symbols
-    key = (n, k, days, fee_bps, weighting)
+    key = (n, k, days, fee_bps, weighting, selection)
     hit = _CACHE.get(key)
     if hit and time.time() - hit[0] < 3600:
         return hit[1]
@@ -189,7 +240,7 @@ def run_rotation(n: int = 20, k: int = 3, days: int = 1000, fee_bps: float = 10.
     if len(aligned) < max(2 * k, 6):
         return {"status": "UNAVAILABLE", "error": f"only {len(aligned)} coins with full history"}
     res = {"status": "OK", **rotation_backtest(aligned, [b["close"] for b in btc], times, k=k, fee_bps=fee_bps,
-                                               dollar_volume=dvol, top_liquid=n, weighting=weighting),
+                                               dollar_volume=dvol, top_liquid=n, weighting=weighting, selection=selection),
            "skipped": [s for s in universe if s not in aligned],
            "caveats": ["Candidate pool is coins listed now; delisted coins are missing (survivorship bias "
                        "flatters results).", "The tradable universe is picked point-in-time by trailing "
