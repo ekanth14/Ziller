@@ -30,3 +30,9 @@ python-telegram-bot==22.8
 
 # Institutional Test Suite & Verification Harness
 pytest==9.2.0
+# Decision models: the dashboard loads joblib at start
+joblib==1.6.0
+lightgbm==4.7.0
+scikit-learn==1.9.1
+# Live Binance prices (without it the app polls instead)
+websockets==17.4

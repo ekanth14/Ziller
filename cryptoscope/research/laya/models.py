@@ -9,7 +9,6 @@ from typing import List, Optional
 import numpy as np
 import scipy.optimize as opt
 from scipy.special import expit
-import lightgbm as lgb
 
 
 class MultinomialLogisticRegression:
@@ -67,6 +66,8 @@ class PlattCalibrator:
         self.fitted_model = None
 
     def fit(self, X: np.ndarray, y: np.ndarray):
+        import lightgbm as lgb  # here, so the dashboard still starts where LightGBM's OpenMP library is missing
+
         n = len(X)
         n_classes = len(np.unique(y))
         oof_preds = np.zeros((n, n_classes), dtype=np.float32)

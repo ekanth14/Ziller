@@ -23,9 +23,9 @@ FROM python:3.12-slim AS runner
 
 WORKDIR /app
 
-# Install curl for healthcheck
+# curl for the healthcheck, libgomp1 for LightGBM
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
+    curl libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root unprivileged service account
