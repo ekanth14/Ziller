@@ -17,6 +17,8 @@ import {
   Cpu,
 } from 'lucide-react';
 import zillersEmblem from '../assets/emblem.png';
+import { GATES } from '../lib/gates';
+import { useDialog } from '../lib/useDialog';
 
 interface ShowcasePanel {
   id: string;
@@ -36,6 +38,7 @@ interface ShowcasePanel {
 
 export const ProductShowcase: React.FC = () => {
   const [selectedPanel, setSelectedPanel] = useState<ShowcasePanel | null>(null);
+  const dialog = useDialog(selectedPanel !== null, () => setSelectedPanel(null));
 
   const panels: ShowcasePanel[] = [
     {
@@ -44,15 +47,15 @@ export const ProductShowcase: React.FC = () => {
       title: 'Quantitative Strategy Research',
       icon: LineChart,
       desc: 'Systematic statistical validation utilizing the Deflated Sharpe Ratio (DSR) to control for data-snooping bias across multiple trial iterations.',
-      metric: 'DSR 0.98',
-      submetric: 'WALK-FORWARD VALIDATED',
+      metric: 'DSR ≥ 0.95',
+      submetric: 'NEEDED TO PASS',
       telemetry: [
-        { label: 'Deflated Sharpe Ratio', value: '0.98 (Pass >= 0.95)' },
-        { label: 'Walk-Forward Trials', value: '1,420 Permutations' },
-        { label: 'Monte Carlo p-value', value: '0.0012 (Statistical Significance)' },
-        { label: 'Profit Factor', value: '2.45' },
+        { label: 'Pass mark', value: 'Deflated Sharpe Ratio of 0.95 or more' },
+        { label: 'Trials', value: 'Every variant tested counts against the score' },
+        { label: 'Costs', value: 'Fees, slippage and Indian crypto tax' },
+        { label: 'Out of sample', value: 'Walk-forward windows' },
       ],
-      workingWindowNotes: 'Live candlestick backtesting engine calculates statistical hair-cutting on multi-trial parameter optimization to eliminate look-ahead and selection biases.',
+      workingWindowNotes: 'The more variants you try, the more likely one looks good by luck. The Deflated Sharpe Ratio discounts the result for that before a strategy can pass.',
       targetAnchor: '#technology',
     },
     {
@@ -60,16 +63,16 @@ export const ProductShowcase: React.FC = () => {
       modNum: 'MOD 02',
       title: 'Crypto Market Overview',
       icon: Database,
-      desc: '100+ monitored digital asset pairs streaming aggregated multi-exchange ticker depth from Binance, Coinbase, and Kraken simultaneously.',
+      desc: 'Live prices for 100+ crypto pairs, compared across Binance, Coinbase and Kraken.',
       metric: '100+ PAIRS',
-      submetric: 'MULTI-EXCHANGE ARB',
+      submetric: '3 EXCHANGES COMPARED',
       telemetry: [
         { label: 'WebSocket Feeds', value: 'Binance, Coinbase, Kraken' },
-        { label: 'Aggregated Throughput', value: '1,420 msgs / sec' },
-        { label: 'Average L3 Spread', value: '0.01 USDT (0.000%)' },
-        { label: 'Tracked Assets', value: 'BTC, ETH, SOL, XRP, DOGE, +95 pairs' },
+        { label: 'Stale after', value: '5 seconds without an update' },
+        { label: 'Price check', value: 'Marked unverified when exchanges differ by 1%' },
+        { label: 'Tracked Assets', value: 'BTC, ETH, SOL, XRP, DOGE and more' },
       ],
-      workingWindowNotes: 'Synthetic mid-market order book aggregator collapses 3 independent tier-1 liquidity sources into a single consolidated depth view.',
+      workingWindowNotes: 'A price that only one exchange shows is not trusted. Feeds that go quiet or disagree are flagged and stop new trades.',
       targetAnchor: '#platform',
     },
     {
@@ -77,16 +80,16 @@ export const ProductShowcase: React.FC = () => {
       modNum: 'MOD 03',
       title: 'Algorithmic Trading Systems',
       icon: Sliders,
-      desc: 'Tier 1 sub-20ms deterministic execution engine tracking Smart Money Concepts (SMC), Fair Value Gaps (FVG), and VWAP mean reversion.',
-      metric: '< 20 ms',
-      submetric: 'DETERMINISTIC RULES',
+      desc: 'Fixed rules that run on every closed candle: Smart Money Concepts (SMC), Fair Value Gaps (FVG), liquidity sweeps and VWAP mean reversion.',
+      metric: '< 1 ms',
+      submetric: 'RULE CHECK TIME',
       telemetry: [
-        { label: 'Tick Ingest Latency', value: '0.12 ms' },
-        { label: 'Signal Computation', value: '0.34 ms' },
-        { label: 'Risk Verification Gate', value: '0.18 ms' },
-        { label: 'Total End-to-End Latency', value: '0.84 ms' },
+        { label: 'Rule check, median', value: '0.089 ms' },
+        { label: 'Rule check, 99th percentile', value: '0.304 ms' },
+        { label: 'Not included', value: 'Network time to the exchange' },
+        { label: 'Output', value: 'A score and an action, with the reasons' },
       ],
-      workingWindowNotes: 'Core execution runs strictly in memory without external disk or blocking network calls in the hot evaluation cycle.',
+      workingWindowNotes: 'The same candles always give the same answer. The timings cover the rule check on your computer; an order still has to travel to the exchange.',
       targetAnchor: '#technology',
     },
     {
@@ -95,15 +98,15 @@ export const ProductShowcase: React.FC = () => {
       title: 'Laya AI Deliberative Reasoning',
       icon: Bot,
       desc: 'Proposed multi-agent local LLM committee that debates candidate proposals with strict JSON schema compliance before risk submission.',
-      metric: 'LOCAL GEMMA 4',
+      metric: 'LOCAL LLM',
       submetric: 'EXPLAINABLE AUDIT',
       telemetry: [
         { label: 'Deliberation Agents', value: 'Technical, Liquidity, Macro, Auditor' },
-        { label: 'Current Consensus', value: 'SHORT ETHUSDT (85% Confidence)' },
-        { label: 'Host Enclave', value: 'Local Gemma 4 (Zero Cloud Leakage)' },
-        { label: 'Validation Protocol', value: 'Strict Pydantic JSON Schema' },
+        { label: 'Runs on', value: 'Ollama, on your own computer' },
+        { label: 'If it is slow or offline', value: 'Stands aside' },
+        { label: 'Answer format', value: 'Checked against a fixed JSON schema' },
       ],
-      workingWindowNotes: 'Autonomous debate room prevents unreasoned trades by requiring multi-agent consensus before submitting orders to the 5-Gate Governor.',
+      workingWindowNotes: 'The model can argue against a trade or agree with it, but it cannot place one. Every proposal still goes through the risk governor.',
       targetAnchor: '#laya',
     },
     {
@@ -111,16 +114,13 @@ export const ProductShowcase: React.FC = () => {
       modNum: 'MOD 05',
       title: '5-Gate Risk Governor',
       icon: ShieldCheck,
-      desc: 'Institutional gatekeeper requiring 28+ forward paper days, 100+ simulated trades, Indian tax accounting, and strict drawdown bounds.',
+      desc: 'Five checks that must all pass before live trading can be switched on. If one is missing, the terminal stays on paper.',
       metric: '5 GATES',
-      submetric: 'FAIL-CLOSED ARCHITECTURE',
+      submetric: 'FAIL-CLOSED',
       telemetry: [
-        { label: 'Gate 1 (Forward Days)', value: '34 Days Verified (Req >= 28)' },
-        { label: 'Gate 2 (Trade Threshold)', value: '142 Trades (Req >= 100)' },
-        { label: 'Gate 3 (DSR Threshold)', value: '0.98 Verified (Req >= 0.95)' },
-        { label: 'Gate 4 (VDA Tax)', value: '30% Flat Tax + 1% TDS Modeled' },
+        ...GATES.map((gate, i) => ({ label: `Gate ${i + 1}: ${gate.name}`, value: gate.rule })),
       ],
-      workingWindowNotes: 'Zero trades can execute without passing all 5 gates sequentially. Dual emergency kill switches instantly halt engine operations if tripped.',
+      workingWindowNotes: 'The kill switch cancels open orders, closes positions and locks the engine until the admin signs in again.',
       targetAnchor: '#risk',
     },
     {
@@ -129,15 +129,15 @@ export const ProductShowcase: React.FC = () => {
       title: 'Trading Automation Overview',
       icon: Layers,
       desc: 'Paper-first forward execution engine with persistent restart-safe state, protective stop synchronization, and loss cooldown limiters.',
-      metric: '100% PAPER',
-      submetric: 'RESTART RESILIENT',
+      metric: 'PAPER',
+      submetric: 'BY DEFAULT',
       telemetry: [
-        { label: 'Engine State', value: 'RUNNING (Isolated Enclave)' },
-        { label: 'Portfolio NAV', value: '$10,000.00 (+3.84% 24h)' },
-        { label: 'Drawdown Halt', value: '$500 Max Daily Loss Limit' },
-        { label: 'Fill Rate Accuracy', value: '99.4% (Synthetic Slippage)' },
+        { label: 'Largest position', value: '5% of the account' },
+        { label: 'Leverage', value: 'None: spot only' },
+        { label: 'Open orders', value: '10 at most' },
+        { label: 'Daily loss halt', value: '3% of the account' },
       ],
-      workingWindowNotes: 'State survives system reboot and process interruption. Unclosed positions retain tight protective stop-loss triggers in memory.',
+      workingWindowNotes: 'Paper trades use live prices with simulated money. Positions and stops are saved, so a restart picks up where it left off.',
       targetAnchor: '#platform',
     },
   ];
@@ -154,7 +154,7 @@ export const ProductShowcase: React.FC = () => {
         </h2>
         <p className="mt-4 text-sm md:text-base text-[#A2A2A8] leading-relaxed">
           An integrated environment uniting microsecond algorithmic execution with deep deliberative artificial intelligence and sovereign risk controls.
-          Click any card or arrow to inspect the working software telemetry.
+          Select a card to see how each part works.
         </p>
       </div>
 
@@ -207,9 +207,10 @@ export const ProductShowcase: React.FC = () => {
                     e.stopPropagation();
                     setSelectedPanel(panel);
                   }}
-                  title={`Inspect working window for ${panel.title}`}
+                  title={`More about ${panel.title}`}
                   className="w-8 h-8 rounded-full bg-[#222224] border border-[#4D4D51] flex items-center justify-center text-[#D8D8DC] hover:bg-white hover:text-[#050505] hover:border-white hover:scale-110 active:scale-95 transition-all shadow-md group-hover:border-[#D8D8DC]"
-                  aria-label={`Open ${panel.title} Working Window`}
+                  aria-label={`More about ${panel.title}`}
+                  aria-haspopup="dialog"
                 >
                   <ArrowUpRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                 </button>
@@ -222,20 +223,30 @@ export const ProductShowcase: React.FC = () => {
       {/* Illustrative Disclaimer */}
       <div className="mt-8 text-center">
         <span className="font-mono text-[10px] text-[#A2A2A8]/60 tracking-wider uppercase">
-          * Note: Click any module arrow to open the simulated working window inspector.
+          Select a card for details
         </span>
       </div>
 
       {/* Interactive Working Window Modal */}
       <AnimatePresence>
         {selectedPanel && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/85 backdrop-blur-xl">
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/85 backdrop-blur-xl"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setSelectedPanel(null);
+            }}
+          >
             <motion.div
+              ref={dialog}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="module-title"
+              tabIndex={-1}
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
               transition={{ duration: 0.25 }}
-              className="relative w-full max-w-3xl rounded-3xl border border-[#4D4D51] bg-[#090909] shadow-2xl shadow-black overflow-hidden"
+              className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl border border-[#4D4D51] bg-[#090909] shadow-2xl shadow-black focus:outline-none"
             >
               {/* Window Header */}
               <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#38383C] bg-[#151515]">
@@ -256,7 +267,7 @@ export const ProductShowcase: React.FC = () => {
                   type="button"
                   onClick={() => setSelectedPanel(null)}
                   className="p-1.5 rounded-lg text-[#A2A2A8] hover:text-white hover:bg-[#222224] transition-colors"
-                  aria-label="Close Inspector"
+                  aria-label="Close"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -266,9 +277,9 @@ export const ProductShowcase: React.FC = () => {
               <div className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
                 <div className="space-y-2">
                   <span className="text-[10px] font-mono tracking-widest text-[#A2A2A8] uppercase">
-                    OPERATIONAL SYSTEM TELEMETRY
+                    HOW IT WORKS
                   </span>
-                  <h3 className="text-xl sm:text-2xl font-semibold text-white tracking-tight">
+                  <h3 id="module-title" className="text-xl sm:text-2xl font-semibold text-white tracking-tight">
                     {selectedPanel.title}
                   </h3>
                   <p className="text-xs sm:text-sm text-[#A2A2A8] leading-relaxed">
@@ -290,7 +301,7 @@ export const ProductShowcase: React.FC = () => {
                 <div className="rounded-2xl border border-[#222224] bg-[#050505] p-4 text-xs font-mono text-[#D8D8DC] space-y-2 leading-relaxed">
                   <div className="flex items-center gap-2 text-white font-bold text-[11px]">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    <span>SYSTEM EXECUTION AUDIT: VERIFIED</span>
+                    <span>WHY IT MATTERS</span>
                   </div>
                   <p className="text-[#A2A2A8] text-[11px]">
                     {selectedPanel.workingWindowNotes}
@@ -300,12 +311,10 @@ export const ProductShowcase: React.FC = () => {
                 {/* Action Controls */}
                 <div className="pt-4 border-t border-[#222224] flex flex-col sm:flex-row justify-between items-center gap-3">
                   <a
-                    href="/"
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href="/setup"
                     className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-[#F4F4F5] text-[#050505] text-xs font-semibold uppercase tracking-wider hover:bg-white transition-all shadow hover:scale-[1.02]"
                   >
-                    <span>Launch in Live Terminal (Port 8900)</span>
+                    <span>Run it on your computer</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
 
@@ -314,7 +323,7 @@ export const ProductShowcase: React.FC = () => {
                     onClick={() => setSelectedPanel(null)}
                     className="w-full sm:w-auto px-5 py-2.5 rounded-full border border-[#4D4D51] bg-[#151515] text-[#A2A2A8] hover:text-white hover:border-white text-xs font-mono uppercase tracking-wider transition-all"
                   >
-                    Dismiss Inspector
+                    Close
                   </button>
                 </div>
               </div>

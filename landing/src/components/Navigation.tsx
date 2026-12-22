@@ -35,7 +35,7 @@ export const Navigation: React.FC = () => {
         aria-label="Main Navigation"
       >
         {/* Brand */}
-        <a href="#" className="flex items-center gap-2.5 pl-2 group">
+        <a href="#top" className="flex items-center gap-2.5 pl-2 group">
           <img
             src={zillersEmblem}
             alt="ZILLERS"
@@ -77,7 +77,8 @@ export const Navigation: React.FC = () => {
             type="button"
             onClick={() => setMobileOpen(!mobileOpen)}
             className="md:hidden p-1 text-[#A2A2A8] hover:text-[#F4F4F5]"
-            aria-label="Toggle Menu"
+            aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={mobileOpen}
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>

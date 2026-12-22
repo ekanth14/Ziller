@@ -8,19 +8,19 @@ export const ArchitecturePipeline: React.FC = () => {
       num: 'STAGE 01',
       title: 'Real-Time Market Data Stream',
       icon: Radio,
-      badge: 'MULTI-EXCHANGE L3',
+      badge: '3 EXCHANGES',
       description:
         'Continuous concurrent ticker ingestion from Binance, Coinbase, and Kraken. Normalizes high-frequency bid/ask books and feeds 5m closed bars with strict anti-leakage clock synchronization.',
-      specs: ['Binance Data-Stream Vision Fallback', 'Coinbase Level 3 Depth', 'Kraken Public WebSocket', 'Tick Freshness < 5s'],
+      specs: ['Binance Data-Stream Vision Fallback', 'Coinbase Public Feed', 'Kraken Public WebSocket', 'Tick Freshness < 5s'],
     },
     {
       num: 'STAGE 02',
       title: 'Quantitative Strategy Engine',
       icon: Activity,
-      badge: 'TIER 1 FAST RULES (<20ms)',
+      badge: 'TIER 1 FAST RULES (<1ms)',
       description:
         'Deterministic algorithmic rule validation running instantly on candle close. Scans for Smart Money Concepts (SMC) order blocks, Fair Value Gaps (FVG), and VWAP standard deviation bands.',
-      specs: ['SMC Order Blocks', 'Fair Value Gaps (FVG)', 'VWAP Mean Reversion', 'Sub-20ms Evaluation'],
+      specs: ['SMC Order Blocks', 'Fair Value Gaps (FVG)', 'VWAP Mean Reversion', '0.3 ms at the 99th Percentile'],
     },
     {
       num: 'STAGE 03',
@@ -28,7 +28,7 @@ export const ArchitecturePipeline: React.FC = () => {
       icon: Cpu,
       badge: 'TIER 2 LOCAL LLM COMMITTEE',
       description:
-        'Proposed local multi-agent reasoning committee (powered by Ollama/Gemma). Assesses macro regime, order flow bias, and risk parameters with strict schema validation before consensus.',
+        'Proposed local multi-agent reasoning committee (local models through Ollama). Assesses macro regime, order flow bias, and risk parameters with strict schema validation before consensus.',
       specs: ['Structured JSON Contract', 'Zero Cloud API Reliance', 'Multi-Agent Thesis Synthesis', 'Audit Log Trail'],
     },
     {
@@ -37,8 +37,8 @@ export const ArchitecturePipeline: React.FC = () => {
       icon: ShieldCheck,
       badge: 'FAIL-CLOSED GATING',
       description:
-        'Institutional safety layer preventing unauthorized order submission. Demands 28+ forward paper days, 100+ recorded simulated trades, Section 115BBH/194S tax deductions, and Deflated Sharpe Ratio > 0.95.',
-      specs: ['28+ Paper Days Requirement', '100+ Trade Execution Gate', '30% VDA Tax / 1% TDS Model', 'DSR Overfitting Guard'],
+        'Institutional safety layer preventing unauthorized order submission. Demands 28+ forward paper days, 100+ paper trades that are profitable after costs, and a Deflated Sharpe Ratio of at least 0.95.',
+      specs: ['28+ Paper Days Requirement', '100+ Trade Execution Gate', 'Profit After Costs', 'DSR Overfitting Guard'],
     },
     {
       num: 'STAGE 05',
@@ -46,7 +46,7 @@ export const ArchitecturePipeline: React.FC = () => {
       icon: Zap,
       badge: 'SANDBOXED DISPATCH',
       description:
-        'Smart Order Router (SOR) and exchange adapter. Strictly defaults to sandboxed paper trading with persistent state, protective stop syncing, partial fills, and dual-action emergency kill switch.',
+        'Exchange adapter. Strictly defaults to sandboxed paper trading with persistent state, protective stop syncing, partial fills, and dual-action emergency kill switch.',
       specs: ['Paper Mode Default', 'Protective Stops & Fills', 'Master Kill Switch (HALT/FLATTEN)', 'Withdrawal Disabled Check'],
     },
   ];
@@ -102,11 +102,11 @@ export const ArchitecturePipeline: React.FC = () => {
                     {step.description}
                   </p>
 
-                  <div className="pt-3 border-t border-[#38383C] grid grid-cols-2 gap-2 text-[10px] font-mono text-[#D8D8DC]">
+                  <div className="pt-3 border-t border-[#38383C] grid grid-cols-1 lg:grid-cols-2 gap-2 text-[10px] font-mono text-[#D8D8DC]">
                     {step.specs.map((spec) => (
-                      <div key={spec} className="flex items-center gap-1.5 truncate">
-                        <span className="w-1 h-1 rounded-full bg-[#D8D8DC]" />
-                        <span className="truncate">{spec}</span>
+                      <div key={spec} className="flex items-center gap-1.5">
+                        <span className="w-1 h-1 shrink-0 rounded-full bg-[#D8D8DC]" />
+                        <span>{spec}</span>
                       </div>
                     ))}
                   </div>

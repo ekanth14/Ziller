@@ -17,13 +17,12 @@ import {
   AlertCircle
 } from 'lucide-react';
 import zillersEmblem from '../assets/emblem.png';
+import { useHashScroll } from '../lib/useHashScroll';
+import { submitProposal } from '../lib/submitProposal';
 import { KarnatakaFlagEmoji, IndiaFlagEmoji } from './FlagEmoji';
 
-interface MobileHomeProps {
-  onSwitchToDesktop?: () => void;
-}
-
-export const MobileHome: React.FC<MobileHomeProps> = ({ onSwitchToDesktop }) => {
+const MobileHome: React.FC = () => {
+  useHashScroll();
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(null);
@@ -37,6 +36,7 @@ export const MobileHome: React.FC<MobileHomeProps> = ({ onSwitchToDesktop }) => 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<string | null>(null);
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText('https://zillers.zienorganisation.online/').then(() => {
@@ -49,7 +49,9 @@ export const MobileHome: React.FC<MobileHomeProps> = ({ onSwitchToDesktop }) => 
 cd Ziller
 python -m venv .venv
 source .venv/bin/activate
-pip install -e .
+pip install -r requirements.txt
+export ADMIN_EMAIL="you@example.com"
+export ADMIN_INITIAL_PASSWORD="a long password of your own"
 python -m cryptoscope.dashboard --port 8900`;
 
   const handleCopyCode = () => {
@@ -61,42 +63,30 @@ python -m cryptoscope.dashboard --port 8900`;
 
   const handleSubmitProposal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !email.trim() || !github.trim() || !message.trim()) {
-      setSubmitError('Please fill in all required fields (Name, Email, GitHub, Message).');
-      return;
-    }
-
     setIsSubmitting(true);
     setSubmitError(null);
+    setErrorField(null);
 
-    try {
-      const res = await fetch('/api/collaborate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: fullName.trim(),
-          email: email.trim(),
-          github: github.trim(),
-          track,
-          message: message.trim(),
-        }),
-      });
+    const result = await submitProposal({
+      name: fullName.trim(),
+      email: email.trim(),
+      github: github.trim(),
+      track,
+      message: message.trim(),
+    });
+    setIsSubmitting(false);
 
-      const data = await res.json();
-      if (res.ok && (data.collab_id || data.success)) {
-        setSubmitSuccess(data.collab_id || 'REGISTERED');
-        setFullName('');
-        setEmail('');
-        setGithub('');
-        setMessage('');
-      } else {
-        setSubmitError(data.error || 'Failed to submit proposal. Please try again.');
-      }
-    } catch (err: any) {
-      setSubmitError(err?.message || 'Network error submitting proposal.');
-    } finally {
-      setIsSubmitting(false);
+    if (!result.ok) {
+      setSubmitError(result.error);
+      setErrorField(result.field ?? null);
+      if (result.field) document.getElementById(`phone-${result.field}`)?.focus();
+      return;
     }
+    setSubmitSuccess(result.id);
+    setFullName('');
+    setEmail('');
+    setGithub('');
+    setMessage('');
   };
 
   const coreModules = [
@@ -104,7 +94,7 @@ python -m cryptoscope.dashboard --port 8900`;
       num: '01',
       title: 'Quantitative Strategy Research',
       icon: BarChart3,
-      metric: 'DSR 0.98',
+      metric: 'DSR ≥ 0.95',
       desc: 'Statistical validation using Deflated Sharpe Ratio (DSR) to control for data-snooping bias across multiple trial iterations.',
     },
     {
@@ -112,14 +102,14 @@ python -m cryptoscope.dashboard --port 8900`;
       title: 'Real-Time Crypto Market Overview',
       icon: Database,
       metric: '100+ Pairs',
-      desc: 'Multi-exchange tick ingest and order-book depth streaming from Binance, Coinbase, and Kraken simultaneously.',
+      desc: 'Live prices compared across Binance, Coinbase and Kraken.',
     },
     {
       num: '03',
-      title: 'Algorithmic Execution Engine',
+      title: 'Rule-Based Signal Engine',
       icon: Zap,
-      metric: '< 20 ms',
-      desc: 'Deterministic execution pipeline tracking Smart Money Concepts (SMC), Fair Value Gaps (FVG), and VWAP mean reversion.',
+      metric: '< 1 ms',
+      desc: 'Fixed rules on every closed candle: Smart Money Concepts (SMC), Fair Value Gaps (FVG), and VWAP mean reversion.',
     },
     {
       num: '04',
@@ -132,15 +122,15 @@ python -m cryptoscope.dashboard --port 8900`;
       num: '05',
       title: '5-Gate Risk Governance',
       icon: Shield,
-      metric: 'Zero-Breach',
-      desc: 'Mathematical position limits, max account drawdown tripwires, and hardkill execution switches enforcing capital protection.',
+      metric: '5 Gates',
+      desc: 'Live trading stays off until five checks pass. Position limits, a 3% daily loss halt and a kill switch apply throughout.',
     },
   ];
 
   const mobileFaqs = [
     {
       q: 'What is ZILLERS?',
-      a: 'ZILLERS is a quantitative crypto trading platform engineered by Ekanth B S under Zien Organisation. It provides sub-20ms deterministic execution, SMC/FVG strategies, and local Laya AI risk deliberation.',
+      a: 'ZILLERS is a quantitative crypto trading platform engineered by Ekanth B S under Zien Organisation. It offers rule-based SMC/FVG strategies, paper trading by default and a local AI review step.',
     },
     {
       q: 'Who built ZILLERS?',
@@ -174,7 +164,7 @@ python -m cryptoscope.dashboard --port 8900`;
               </span>
             </div>
             <p className="text-[12px] text-[#D8D8DC] leading-snug mt-1">
-              For the full interactive quantitative trading terminal, live charts, and detailed workspace diagrams, open{' '}
+              The terminal runs on a computer. To install it and see the full page, open{' '}
               <strong className="text-white font-semibold">ZILLERS on a laptop or desktop PC</strong>.
             </p>
             <div className="flex items-center gap-2 mt-2">
@@ -220,13 +210,13 @@ python -m cryptoscope.dashboard --port 8900`;
         {/* Feature Pills */}
         <div className="flex flex-wrap gap-2 mt-4">
           <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-[#18181B] border border-[#38383C] text-[#E4E4E7]">
-            0.00% Free
+            Free
           </span>
           <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-[#18181B] border border-[#38383C] text-[#E4E4E7]">
             Open Source
           </span>
           <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-[#18181B] border border-[#38383C] text-[#E4E4E7]">
-            Sub-20ms SOR
+            Paper by Default
           </span>
           <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-[#18181B] border border-[#38383C] text-[#E4E4E7]">
             Local Laya AI
@@ -235,13 +225,13 @@ python -m cryptoscope.dashboard --port 8900`;
 
         <div className="flex gap-2.5 mt-5">
           <a
-            href="#mobile-collaborate"
+            href="#collaborate"
             className="flex-1 text-center py-2.5 px-3 rounded-xl bg-white text-black text-xs font-semibold hover:bg-[#E4E4E7] transition-colors"
           >
             Collaborate
           </a>
           <a
-            href="#mobile-faq"
+            href="#faq"
             className="flex-1 text-center py-2.5 px-3 rounded-xl bg-[#18181B] border border-[#38383C] text-xs font-mono text-[#D8D8DC] hover:text-white transition-colors"
           >
             FAQs
@@ -250,7 +240,7 @@ python -m cryptoscope.dashboard --port 8900`;
       </header>
 
       {/* 3. ABOUT ZILLERS & PROVENANCE (STRICTLY NO UNDERLINES) */}
-      <section className="px-5 py-7 border-b border-[#1E1E22]">
+      <section id="about" className="px-5 py-7 border-b border-[#1E1E22]">
         <div className="flex items-center justify-between mb-2">
           <div className="text-[10px] font-mono text-[#A2A2A8] uppercase tracking-wider">
             Venture Provenance · About
@@ -307,6 +297,7 @@ python -m cryptoscope.dashboard --port 8900`;
               href="https://github.com/ekanth14"
               target="_blank"
               rel="noopener noreferrer"
+              aria-label="Ekanth B S on GitHub"
               className="p-1 text-[#A2A2A8] hover:text-white"
             >
               <ExternalLink className="w-3.5 h-3.5" />
@@ -316,7 +307,7 @@ python -m cryptoscope.dashboard --port 8900`;
       </section>
 
       {/* 4. CORE TECHNICAL CAPABILITIES (CLEAN, NO HEAVY PICTOGRAPHY) */}
-      <section className="px-5 py-7 border-b border-[#1E1E22]">
+      <section id="technology" className="px-5 py-7 border-b border-[#1E1E22]">
         <div className="text-[10px] font-mono text-[#A2A2A8] uppercase tracking-wider mb-2">
           Architecture Highlights
         </div>
@@ -353,7 +344,7 @@ python -m cryptoscope.dashboard --port 8900`;
       </section>
 
       {/* 5. QUICK SETUP GUIDE (TERMINAL SNIPPET) */}
-      <section id="mobile-setup" className="px-5 py-7 border-b border-[#1E1E22]">
+      <section id="setup" className="px-5 py-7 border-b border-[#1E1E22]">
         <div className="text-[10px] font-mono text-[#A2A2A8] uppercase tracking-wider mb-2">
           Getting Started · Installation
         </div>
@@ -361,7 +352,7 @@ python -m cryptoscope.dashboard --port 8900`;
           Run ZILLERS Locally
         </h2>
         <p className="text-xs text-[#A2A2A8] mb-4">
-          Clone the open-source repository and launch the deterministic trading server in seconds.
+          Clone the open-source repository and start the terminal. The password needs at least 12 characters.
         </p>
 
         <div className="rounded-xl bg-[#0A0A0C] border border-[#27272A] overflow-hidden">
@@ -387,7 +378,7 @@ python -m cryptoscope.dashboard --port 8900`;
       </section>
 
       {/* 6. AEO MOBILE FAQ ACCORDION (ANSWER ENGINE OPTIMIZATION) */}
-      <section id="mobile-faq" className="px-5 py-7 border-b border-[#1E1E22]">
+      <section id="faq" className="px-5 py-7 border-b border-[#1E1E22]">
         <div className="text-[10px] font-mono text-[#A2A2A8] uppercase tracking-wider mb-2 flex items-center gap-1.5">
           <HelpCircle className="w-3 h-3 text-amber-300" />
           <span>Knowledge Base · FAQ</span>
@@ -404,6 +395,7 @@ python -m cryptoscope.dashboard --port 8900`;
                 <button
                   type="button"
                   onClick={() => setOpenFaq(isOpen ? null : i)}
+                  aria-expanded={isOpen}
                   className="w-full p-3.5 text-left flex items-center justify-between gap-3"
                 >
                   <span className="text-xs font-semibold text-white">{faq.q}</span>
@@ -421,7 +413,7 @@ python -m cryptoscope.dashboard --port 8900`;
       </section>
 
       {/* 7. COLLABORATE */}
-      <section id="mobile-collaborate" className="px-5 py-7 border-b border-[#1E1E22]">
+      <section id="collaborate" className="px-5 py-7 border-b border-[#1E1E22]">
         <div className="text-[10px] font-mono text-[#A2A2A8] uppercase tracking-wider mb-2">
           Research Intakes · Partnerships
         </div>
@@ -433,13 +425,13 @@ python -m cryptoscope.dashboard --port 8900`;
         </p>
 
         {submitSuccess ? (
-          <div className="p-4 rounded-xl bg-emerald-950/30 border border-emerald-800/50 text-emerald-300">
+          <div role="status" className="p-4 rounded-xl bg-emerald-950/30 border border-emerald-800/50 text-emerald-300">
             <div className="flex items-center gap-2 mb-1.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              <span className="text-xs font-semibold">Proposal Successfully Registered</span>
+              <span className="text-xs font-semibold">Proposal received</span>
             </div>
             <p className="text-[11px] text-emerald-400/90 leading-relaxed font-mono">
-              Reference ID: {submitSuccess}. The ZILLERS research group will review your submission and reach out via email.
+              Reference ID: {submitSuccess}. We read every proposal. If it is a fit, we will write to you by email.
             </p>
             <button
               type="button"
@@ -452,62 +444,77 @@ python -m cryptoscope.dashboard --port 8900`;
         ) : (
           <form onSubmit={handleSubmitProposal} className="space-y-3">
             {submitError && (
-              <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-800/50 text-rose-300 text-xs flex items-center gap-2">
+              <div id="phone-error" role="alert" className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-800/50 text-rose-300 text-xs flex items-center gap-2">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>{submitError}</span>
               </div>
             )}
 
             <div>
-              <label className="block text-[10px] font-mono uppercase text-[#A2A2A8] mb-1">
+              <label htmlFor="phone-name" className="block text-[10px] font-mono uppercase text-[#A2A2A8] mb-1">
                 Full Name / Moniker *
               </label>
               <input
                 type="text"
+                id="phone-name"
+                aria-invalid={errorField === 'name'}
+                aria-describedby={errorField === 'name' ? 'phone-error' : undefined}
+                autoComplete="name"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Dr. Jane Doe / Quant14"
-                className="w-full px-3 py-2 rounded-lg bg-[#121214] border border-[#27272A] text-xs text-white placeholder-[#555] focus:outline-none focus:border-[#4D4D51]"
+                className="w-full px-3 py-2 rounded-lg bg-[#121214] border border-[#27272A] text-base text-white placeholder-[#8A8A90] focus:outline-none focus:border-[#4D4D51]"
                 required
               />
             </div>
 
             <div>
-              <label className="block text-[10px] font-mono uppercase text-[#A2A2A8] mb-1">
+              <label htmlFor="phone-email" className="block text-[10px] font-mono uppercase text-[#A2A2A8] mb-1">
                 Email Address *
               </label>
               <input
                 type="email"
+                id="phone-email"
+                aria-invalid={errorField === 'email'}
+                aria-describedby={errorField === 'email' ? 'phone-error' : undefined}
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="researcher@institution.edu"
-                className="w-full px-3 py-2 rounded-lg bg-[#121214] border border-[#27272A] text-xs text-white placeholder-[#555] focus:outline-none focus:border-[#4D4D51]"
+                className="w-full px-3 py-2 rounded-lg bg-[#121214] border border-[#27272A] text-base text-white placeholder-[#8A8A90] focus:outline-none focus:border-[#4D4D51]"
                 required
               />
             </div>
 
             <div>
-              <label className="block text-[10px] font-mono uppercase text-[#A2A2A8] mb-1">
-                GitHub Profile URL *
+              <label htmlFor="phone-github" className="block text-[10px] font-mono uppercase text-[#A2A2A8] mb-1">
+                GitHub Username or Link *
               </label>
               <input
                 type="text"
+                id="phone-github"
+                aria-invalid={errorField === 'github'}
+                aria-describedby={errorField === 'github' ? 'phone-error' : undefined}
+                autoComplete="off"
                 value={github}
                 onChange={(e) => setGithub(e.target.value)}
-                placeholder="https://github.com/your-username"
-                className="w-full px-3 py-2 rounded-lg bg-[#121214] border border-[#27272A] text-xs text-white placeholder-[#555] focus:outline-none focus:border-[#4D4D51]"
+                placeholder="your-username"
+                className="w-full px-3 py-2 rounded-lg bg-[#121214] border border-[#27272A] text-base text-white placeholder-[#8A8A90] focus:outline-none focus:border-[#4D4D51]"
                 required
               />
             </div>
 
             <div>
-              <label className="block text-[10px] font-mono uppercase text-[#A2A2A8] mb-1">
+              <label htmlFor="phone-track" className="block text-[10px] font-mono uppercase text-[#A2A2A8] mb-1">
                 Focus Track
               </label>
               <select
+                id="phone-track"
+                aria-invalid={errorField === 'track'}
+                aria-describedby={errorField === 'track' ? 'phone-error' : undefined}
                 value={track}
                 onChange={(e) => setTrack(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-[#121214] border border-[#27272A] text-xs text-white focus:outline-none focus:border-[#4D4D51]"
+                className="w-full px-3 py-2 rounded-lg bg-[#121214] border border-[#27272A] text-base text-white focus:outline-none focus:border-[#4D4D51]"
               >
                 <option value="Quantitative Strategy Research">Quantitative Strategy Research</option>
                 <option value="Laya AI & Multi-Agent Deliberation">Laya AI & Deliberation Architecture</option>
@@ -518,18 +525,26 @@ python -m cryptoscope.dashboard --port 8900`;
             </div>
 
             <div>
-              <label className="block text-[10px] font-mono uppercase text-[#A2A2A8] mb-1">
+              <label htmlFor="phone-message" className="block text-[10px] font-mono uppercase text-[#A2A2A8] mb-1">
                 Proposal & Statement *
               </label>
               <textarea
+                id="phone-message"
+                aria-invalid={errorField === 'message'}
+                aria-describedby={errorField === 'message' ? 'phone-error' : undefined}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                rows={3}
+                rows={4}
+                minLength={10}
                 placeholder="Summarize your quantitative focus or architectural suggestion..."
-                className="w-full px-3 py-2 rounded-lg bg-[#121214] border border-[#27272A] text-xs text-white placeholder-[#555] focus:outline-none focus:border-[#4D4D51]"
+                className="w-full px-3 py-2 rounded-lg bg-[#121214] border border-[#27272A] text-base text-white placeholder-[#8A8A90] focus:outline-none focus:border-[#4D4D51]"
                 required
               />
             </div>
+
+            <p className="text-[11px] text-[#A2A2A8] leading-relaxed">
+              We store what you enter here and your IP address, so we can review your proposal and limit spam.
+            </p>
 
             <button
               type="submit"
@@ -537,7 +552,7 @@ python -m cryptoscope.dashboard --port 8900`;
               className="w-full py-2.5 rounded-xl bg-white text-black text-xs font-semibold hover:bg-[#E4E4E7] transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{isSubmitting ? 'Registering Proposal...' : 'Transmit Collaboration Proposal'}</span>
+              <span>{isSubmitting ? 'Sending your proposal…' : 'Send proposal'}</span>
             </button>
           </form>
         )}
@@ -551,7 +566,7 @@ python -m cryptoscope.dashboard --port 8900`;
             Experience Full Quantitative Terminal
           </h3>
           <p className="text-[11px] text-[#A2A2A8] leading-relaxed mb-3">
-            Interactive multi-exchange order books, live charts, and full research models require a desktop or laptop display.
+            The charts, order books and research screens need a desktop or laptop display.
           </p>
           <button
             type="button"
@@ -565,7 +580,7 @@ python -m cryptoscope.dashboard --port 8900`;
 
 
 
-        <div className="text-[10px] font-mono text-[#777] leading-relaxed space-y-2 border-t border-[#1E1E22] pt-6">
+        <div className="text-[11px] font-mono text-[#A2A2A8] leading-relaxed space-y-2 border-t border-[#1E1E22] pt-6">
           <p>
             Regulatory Disclaimer: ZILLERS is a quantitative financial technology research venture under{' '}
             <a
@@ -578,7 +593,7 @@ python -m cryptoscope.dashboard --port 8900`;
             </a>
             . Models, metrics, and software are for research and educational purposes only.
           </p>
-          <p className="pt-2 text-[#999]">
+          <p className="pt-2 text-[#A2A2A8]">
             © 2026 ZILLERS. Built by{' '}
             <a
               href="https://github.com/ekanth14"
@@ -595,3 +610,5 @@ python -m cryptoscope.dashboard --port 8900`;
     </div>
   );
 };
+
+export default MobileHome;

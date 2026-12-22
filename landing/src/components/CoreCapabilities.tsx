@@ -29,7 +29,7 @@ export const CoreCapabilities: React.FC = () => {
       num: '04',
       title: 'Risk Governance',
       icon: ShieldAlert,
-      desc: 'A risk-first software approach featuring a planned 5-Gate Trading Governor, exposure controls, and emergency safeguards. Includes Indian tax modeling (Section 115BBH/194S) and master dual-action kill switch.',
+      desc: 'A risk-first software approach built on a 5-Gate Trading Governor, exposure controls, and emergency safeguards. Includes Indian tax modeling (Section 115BBH/194S) and master dual-action kill switch.',
       techNote: 'GOVERNANCE: 5-GATE VALIDATION SYSTEM',
     },
   ];

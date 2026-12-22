@@ -15,7 +15,7 @@ export const Footer: React.FC = () => {
         </p>
         <div className="mt-8 flex justify-center">
           <a
-            href="#platform"
+            href="/#platform"
             className="inline-flex items-center gap-2 text-sm font-medium tracking-wide bg-[#F4F4F5] text-[#050505] px-7 py-3.5 rounded-full hover:bg-white transition-all shadow-xl hover:scale-[1.02]"
           >
             <span>Explore Architecture</span>
@@ -68,25 +68,25 @@ export const Footer: React.FC = () => {
 
           {/* Navigation Links */}
           <div className="flex flex-wrap items-center gap-6 text-xs text-[#A2A2A8] font-mono">
-            <a href="#about" className="hover:text-white transition-colors">
+            <a href="/#about" className="hover:text-white transition-colors">
               About
             </a>
-            <a href="#platform" className="hover:text-white transition-colors">
+            <a href="/#platform" className="hover:text-white transition-colors">
               Platform
             </a>
-            <a href="#technology" className="hover:text-white transition-colors">
+            <a href="/#technology" className="hover:text-white transition-colors">
               Technology
             </a>
-            <a href="#vision" className="hover:text-white transition-colors">
+            <a href="/#vision" className="hover:text-white transition-colors">
               Vision
             </a>
-            <a href="#setup" className="hover:text-white transition-colors">
+            <a href="/#setup" className="hover:text-white transition-colors">
               Setup
             </a>
-            <a href="#faq" className="hover:text-white transition-colors">
+            <a href="/#faq" className="hover:text-white transition-colors">
               FAQ
             </a>
-            <a href="#collaborate" className="hover:text-white transition-colors">
+            <a href="/#collaborate" className="hover:text-white transition-colors">
               Collaborate
             </a>
             <a

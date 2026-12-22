@@ -1,4 +1,4 @@
-import { issueOperatorCookie, allowSubmission, matchesOperatorPasscode, sameOrigin } from '../lib/server/form-security.js';
+import { issueOperatorCookie, allowSubmission, matchesOperatorPasscode, sameOrigin, clientAddress } from '../lib/server/form-security.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
 const MASTER_PASSCODE = process.env.COLLAB_DESK_PASSCODE || '';
@@ -20,12 +20,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
     const { passcode, action } = body;
-    if (!allowSubmission({ action: 'operator-auth' }, req.socket.remoteAddress || 'unknown', Date.now(), false)) return res.status(429).json({ error: 'Authentication quota exceeded' });
-
     // Handle logout action
     if (action === 'logout') {
       res.setHeader('Set-Cookie', 'zillers_collab_auth=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax');
       return res.status(200).json({ success: true, message: 'Logged out successfully' });
+    }
+
+    // Logging out is never rate limited, and sign-in attempts do not use up the proposal quota.
+    if (!allowSubmission({ action: 'operator-auth' }, `auth:${clientAddress(req.headers, req.socket.remoteAddress)}`, Date.now(), false)) {
+      return res.status(429).json({ error: 'Too many attempts. Please wait a minute and try again.' });
     }
 
     if (!passcode || typeof passcode !== 'string') {

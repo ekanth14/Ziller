@@ -6,8 +6,7 @@ import {
   Bot,
   Layers,
   ArrowUpRight,
-  TrendingUp,
-  TrendingDown,
+  Minus,
   CheckCircle2,
   Lock,
   Cpu,
@@ -16,6 +15,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import zillersEmblem from '../assets/emblem.png';
+import { GATES } from '../lib/gates';
 
 interface TerminalTab {
   id: string;
@@ -28,32 +28,32 @@ const TABS: TerminalTab[] = [
   {
     id: 'tactical',
     name: 'Tactical Workspace & Candles',
-    badge: 'LIVE FEED',
-    desc: 'Real-time multi-exchange candlestick charting, order book depth L3, and Laya AI deliberative signals.',
+    badge: 'CHART',
+    desc: 'Real-time multi-exchange candlestick charting, order book depth and the Laya AI review.',
   },
   {
     id: 'strategy',
     name: 'Alpha Strategy Fleet',
-    badge: '4 ENGINES',
-    desc: 'Autonomous quantitative strategies tracking Smart Money Concepts (SMC), FVG, and VWAP arbitrage.',
+    badge: '4 RULE SETS',
+    desc: 'Autonomous quantitative strategies using Smart Money Concepts (SMC), FVG, VWAP reversion and volatility breakouts.',
   },
   {
     id: 'orderbook',
-    name: 'L3 Market Depth & SOR',
-    badge: '< 1ms SOR',
-    desc: 'Microsecond bid/ask ladders aggregated from Binance, Coinbase, and Kraken with live spread telemetry.',
+    name: 'Market Depth & Timing',
+    badge: '3 EXCHANGES',
+    desc: 'Best bid and ask compared across Binance, Coinbase and Kraken, and how long a decision takes.',
   },
   {
     id: 'laya',
     name: 'Laya AI Deliberation Room',
-    badge: 'GEMMA 4 LOCAL',
+    badge: 'LOCAL LLM',
     desc: 'Multi-agent consensus debate chamber evaluating macro risk, liquidity stress, and trade validity.',
   },
   {
     id: 'governor',
     name: '5-Gate Risk Governor',
     badge: 'FAIL-CLOSED',
-    desc: 'Deterministic pre-trade verification checklist, Deflated Sharpe Ratio audit, and dual emergency kill-switch.',
+    desc: 'The five checks that must pass before live trading, and the emergency kill switch.',
   },
 ];
 
@@ -72,16 +72,15 @@ export const TerminalGallery: React.FC = () => {
         <div className="flex flex-col items-center text-center max-w-3xl mx-auto mb-12">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[#4D4D51] bg-[#151515] text-[11px] font-mono tracking-wider uppercase text-[#D8D8DC] mb-4">
             <BarChart2 className="w-3.5 h-3.5 text-[#F4F4F5]" />
-            <span>Working Software Enclave</span>
+            <span>Inside the terminal</span>
           </div>
 
           <h2 className="text-3xl sm:text-5xl font-semibold tracking-tight text-metallic">
-            The live working engine.
+            A walk through the screens.
           </h2>
 
           <p className="mt-4 text-sm sm:text-base text-[#A2A2A8] leading-relaxed">
-            Inspect the actual operational interfaces, market depth visualizations, and autonomous decision pipelines
-            powering the ZILLERS institutional research terminal.
+            What you see after you install ZILLERS, drawn with example data.
           </p>
 
           {/* Interactive Navigation Tabs */}
@@ -91,6 +90,7 @@ export const TerminalGallery: React.FC = () => {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
+                aria-pressed={activeTab === tab.id}
                 className={`px-4 py-2 rounded-xl text-xs font-mono transition-all flex items-center gap-2 ${
                   activeTab === tab.id
                     ? 'bg-[#222224] text-[#F4F4F5] font-semibold border border-[#4D4D51] shadow-lg'
@@ -132,23 +132,21 @@ export const TerminalGallery: React.FC = () => {
                 ZILLERS
               </span>
               <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-[#222224] border border-[#38383C] text-[10px] font-mono text-[#D8D8DC]">
-                PROD // NY4 CO-LOCATED
+                EXAMPLE DATA
               </span>
             </div>
 
             <div className="flex items-center gap-4 text-xs font-mono text-[#A2A2A8]">
               <div className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="text-[#F4F4F5]">CONNECTED</span>
+                <span className="text-[#F4F4F5]">PAPER MODE</span>
               </div>
-              <span className="hidden md:inline text-[#A2A2A8]">LATENCY: 0.84ms</span>
+              <span className="hidden md:inline text-[#A2A2A8]">RULE CHECK: 0.089 ms</span>
               <a
-                href="/"
-                target="_blank"
-                rel="noopener noreferrer"
+                href="/setup"
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F4F4F5] text-[#050505] text-[11px] font-semibold tracking-wider hover:bg-white transition-all shadow"
               >
-                <span>Open Terminal</span>
+                <span>Run it yourself</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
             </div>
@@ -168,11 +166,11 @@ export const TerminalGallery: React.FC = () => {
                   className="space-y-4"
                 >
                   {/* Top Metric Strip */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                     <div className="p-3.5 rounded-xl border border-[#38383C] bg-[#151515]">
                       <div className="text-[10px] font-mono text-[#A2A2A8] flex justify-between">
                         <span>PORTFOLIO NAV</span>
-                        <span className="text-emerald-400">+3.84% 24H</span>
+                        <span className="text-emerald-400">EXAMPLE</span>
                       </div>
                       <div className="mt-1 font-mono text-xl font-bold text-white">$10,000.00</div>
                       <div className="mt-1 text-[9px] font-mono text-[#A2A2A8]">PAPER RESEARCH ACCOUNT</div>
@@ -183,17 +181,17 @@ export const TerminalGallery: React.FC = () => {
                         <span>OPEN POSITIONS / MTM</span>
                         <span className="text-[#D8D8DC]">SPOT L1</span>
                       </div>
-                      <div className="mt-1 font-mono text-xl font-bold text-white">00 <span className="text-xs text-emerald-400 font-normal">+$0.00 MTM</span></div>
+                      <div className="mt-1 font-mono text-xl font-bold text-white">0 <span className="text-xs text-emerald-400 font-normal">$0.00</span></div>
                       <div className="mt-1 text-[9px] font-mono text-[#A2A2A8]">FIFO LOTS ACTIVE</div>
                     </div>
 
                     <div className="p-3.5 rounded-xl border border-[#38383C] bg-[#151515]">
                       <div className="text-[10px] font-mono text-[#A2A2A8] flex justify-between">
-                        <span>RISK ATTRIBUTION</span>
-                        <span className="text-[#D8D8DC]">LOW VAR (95%)</span>
+                        <span>RISK LIMITS</span>
+                        <span className="text-[#D8D8DC]">SPOT ONLY</span>
                       </div>
-                      <div className="mt-1 font-mono text-xl font-bold text-white">3.42 <span className="text-xs text-[#A2A2A8]">/ 4.88</span></div>
-                      <div className="mt-1 text-[9px] font-mono text-[#A2A2A8]">SHARPE / SORTINO RATIO</div>
+                      <div className="mt-1 font-mono text-xl font-bold text-white">5% <span className="text-xs text-[#A2A2A8]">/ 3%</span></div>
+                      <div className="mt-1 text-[9px] font-mono text-[#A2A2A8]">LARGEST POSITION / DAILY LOSS HALT</div>
                     </div>
 
                     <div className="p-3.5 rounded-xl border border-[#38383C] bg-[#151515]">
@@ -201,11 +199,11 @@ export const TerminalGallery: React.FC = () => {
                         <span>LATEST MODEL SIGNAL</span>
                         <span className="text-[#D8D8DC]">BTCUSDT</span>
                       </div>
-                      <div className="mt-1 font-mono text-xl font-bold text-rose-400 flex items-center gap-1">
-                        <TrendingDown className="w-5 h-5" />
-                        <span>SHORT</span>
+                      <div className="mt-1 font-mono text-xl font-bold text-[#D8D8DC] flex items-center gap-1">
+                        <Minus className="w-5 h-5" />
+                        <span>STAND ASIDE</span>
                       </div>
-                      <div className="mt-1 text-[9px] font-mono text-[#A2A2A8]">CONFIDENCE: 85% · 23h ago</div>
+                      <div className="mt-1 text-[9px] font-mono text-[#A2A2A8]">NO TRADE · EXAMPLE</div>
                     </div>
                   </div>
 
@@ -216,7 +214,7 @@ export const TerminalGallery: React.FC = () => {
                       <div className="flex items-center justify-between pb-3 border-b border-[#222224] text-xs font-mono">
                         <div className="flex items-center gap-2">
                           <Activity className="w-4 h-4 text-[#D8D8DC]" />
-                          <span className="font-bold text-white">ALPHA PNL ATTRIBUTION & MARKET CONTEXT</span>
+                          <span className="font-bold text-white">PRICE ACTION & MARKET CONTEXT</span>
                         </div>
                         <div className="flex items-center gap-1.5 bg-[#090909] px-2.5 py-1 rounded-lg border border-[#38383C]">
                           <span className="text-white font-bold">ETHUSDT</span>
@@ -225,7 +223,7 @@ export const TerminalGallery: React.FC = () => {
                       </div>
 
                       {/* Simulated High-Precision Candlestick Visualizer */}
-                      <div className="h-64 my-3 relative bg-[#090909] rounded-xl border border-[#222224] p-3 flex flex-col justify-between overflow-hidden">
+                      <div className="h-64 lg:h-[23rem] my-3 [--candle:1] lg:[--candle:1.6] relative bg-[#090909] rounded-xl border border-[#222224] p-3 flex flex-col justify-between overflow-hidden">
                         {/* Background Grid Lines */}
                         <div className="absolute inset-0 bg-[linear-gradient(to_right,#222224_1px,transparent_1px),linear-gradient(to_bottom,#222224_1px,transparent_1px)] bg-[size:40px_30px] opacity-40" />
 
@@ -237,7 +235,7 @@ export const TerminalGallery: React.FC = () => {
                         </div>
 
                         {/* Simulated Candle Bars */}
-                        <div className="relative z-10 flex items-end justify-between gap-1.5 h-44 px-2">
+                        <div className="relative z-10 flex items-end justify-between gap-1.5 h-44 lg:h-[18rem] px-2">
                           {[
                             { h: 48, up: true, wickTop: 6, wickBot: 8 },
                             { h: 62, up: true, wickTop: 4, wickBot: 12 },
@@ -260,19 +258,19 @@ export const TerminalGallery: React.FC = () => {
                               {/* Top Wick */}
                               <div
                                 className={`w-[1px] ${c.up ? 'bg-emerald-400' : 'bg-rose-400'}`}
-                                style={{ height: `${c.wickTop}px` }}
+                                style={{ height: `calc(${c.wickTop}px * var(--candle))` }}
                               />
                               {/* Candle Body */}
                               <div
                                 className={`w-full rounded-sm ${
                                   c.up ? 'bg-emerald-500/80 border border-emerald-400' : 'bg-rose-500/80 border border-rose-400'
                                 }`}
-                                style={{ height: `${c.h}px` }}
+                                style={{ height: `calc(${c.h}px * var(--candle))` }}
                               />
                               {/* Bottom Wick */}
                               <div
                                 className={`w-[1px] ${c.up ? 'bg-emerald-400' : 'bg-rose-400'}`}
-                                style={{ height: `${c.wickBot}px` }}
+                                style={{ height: `calc(${c.wickBot}px * var(--candle))` }}
                               />
                             </div>
                           ))}
@@ -289,38 +287,18 @@ export const TerminalGallery: React.FC = () => {
                           <span>18:30 UTC</span>
                           <span>19:00 UTC</span>
                           <span>19:30 UTC</span>
-                          <span>20:00 UTC (CURRENT)</span>
-                        </div>
-                      </div>
-
-                      {/* Strategy Share Breakdown */}
-                      <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[#222224] text-[10px] font-mono">
-                        <div>
-                          <span className="text-[#A2A2A8]">StatArb</span>
-                          <div className="text-emerald-400 font-bold">+42.8%</div>
-                        </div>
-                        <div>
-                          <span className="text-[#A2A2A8]">Funding Basis</span>
-                          <div className="text-emerald-400 font-bold">+28.1%</div>
-                        </div>
-                        <div>
-                          <span className="text-[#A2A2A8]">HFT Spreads</span>
-                          <div className="text-emerald-400 font-bold">+21.3%</div>
-                        </div>
-                        <div>
-                          <span className="text-[#A2A2A8]">Multi-Trend</span>
-                          <div className="text-emerald-400 font-bold">+7.8%</div>
+                          <span>20:00 UTC</span>
                         </div>
                       </div>
                     </div>
 
-                    {/* Right Column: L3 Depth & Laya Signal (5 cols) */}
+                    {/* Right Column: depth and Laya review (5 cols) */}
                     <div className="lg:col-span-5 space-y-4">
-                      {/* Order Book L3 */}
+                      {/* Order book */}
                       <div className="rounded-2xl border border-[#38383C] bg-[#151515] p-4 font-mono">
                         <div className="flex justify-between items-center pb-2 mb-3 border-b border-[#222224] text-xs">
-                          <span className="font-bold text-white">MARKET DEPTH L3 (ORDER BOOK)</span>
-                          <span className="text-[10px] text-emerald-400">BINANCE + KRAKEN TICKER</span>
+                          <span className="font-bold text-white">MARKET DEPTH (ORDER BOOK)</span>
+                          <span className="text-[10px] text-emerald-400">EXAMPLE</span>
                         </div>
 
                         {/* Asks (Sell Orders) */}
@@ -379,12 +357,12 @@ export const TerminalGallery: React.FC = () => {
                         </div>
 
                         <div className="flex items-center gap-3 my-2">
-                          <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
-                            <TrendingDown className="w-5 h-5" />
+                          <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-[#4D4D51] flex items-center justify-center text-[#D8D8DC]">
+                            <Minus className="w-5 h-5" />
                           </div>
                           <div>
-                            <div className="text-xs font-bold text-white">CONSENSUS: SHORT ETHUSDT</div>
-                            <div className="text-[10px] text-[#A2A2A8]">Model Confidence: 85% · Net R:R 1:2.4</div>
+                            <div className="text-xs font-bold text-white">VERDICT: STAND ASIDE</div>
+                            <div className="text-[10px] text-[#A2A2A8]">ETHUSDT · long entry rejected</div>
                           </div>
                         </div>
 
@@ -412,58 +390,25 @@ export const TerminalGallery: React.FC = () => {
                       Autonomous Strategy Engines · Execution Fleet
                     </h3>
                     <p className="text-xs text-[#A2A2A8] leading-relaxed mb-4">
-                      Each quantitative strategy executes within an isolated thread enclave with real-time risk checks,
-                      order placement throttles, and synthetic trailing stop synchronization.
+                      Each strategy trades its own share of the paper account, with the same risk checks,
+                      order limits and protective stops.
                     </p>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       {[
-                        {
-                          name: 'Smart Money Concepts (SMC)',
-                          desc: 'Institutional order block discovery & liquidity sweep identification',
-                          allocation: '$3,500.00',
-                          pnl: '+$428.90 (+12.2%)',
-                          status: 'RUNNING',
-                          winRate: '71.4%',
-                        },
-                        {
-                          name: 'Fair Value Gap (FVG) Momentum',
-                          desc: '3-candle imbalance fill detection and rapid mitigation entries',
-                          allocation: '$2,500.00',
-                          pnl: '+$281.30 (+11.2%)',
-                          status: 'RUNNING',
-                          winRate: '68.9%',
-                        },
-                        {
-                          name: 'VWAP Mean Reversion (Z-Score)',
-                          desc: 'Statistical standard deviation bands around institutional volume weighted price',
-                          allocation: '$2,000.00',
-                          pnl: '+$213.00 (+10.6%)',
-                          status: 'RUNNING',
-                          winRate: '65.2%',
-                        },
-                        {
-                          name: 'Funding Rate & Basis Arbitrage',
-                          desc: 'Delta-neutral perpetual funding capture with spot hedge balance',
-                          allocation: '$2,000.00',
-                          pnl: '+$78.10 (+3.9%)',
-                          status: 'RUNNING',
-                          winRate: '94.1%',
-                        },
+                        { name: 'Smart Money Concepts (SMC)', desc: 'Finds order blocks and liquidity sweeps on closed candles' },
+                        { name: 'Fair Value Gap (FVG) Momentum', desc: 'Looks for three-candle gaps and waits for price to return' },
+                        { name: 'VWAP Mean Reversion (Z-Score)', desc: 'Measures how far price has stretched from its volume-weighted average' },
+                        { name: 'Volatility Breakout', desc: 'Enters when price leaves a quiet range with rising volatility' },
                       ].map((strat, i) => (
                         <div key={i} className="p-4 rounded-xl border border-[#38383C] bg-[#090909] font-mono space-y-2">
                           <div className="flex justify-between items-center">
                             <span className="text-sm font-bold text-white">{strat.name}</span>
                             <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-400/10 text-emerald-400 border border-emerald-400/30">
-                              {strat.status}
+                              PAPER
                             </span>
                           </div>
                           <p className="text-[11px] text-[#A2A2A8]">{strat.desc}</p>
-                          <div className="pt-2 border-t border-[#222224] flex justify-between text-xs">
-                            <span className="text-[#A2A2A8]">Allocated: <b className="text-white">{strat.allocation}</b></span>
-                            <span className="text-[#A2A2A8]">Win Rate: <b className="text-white">{strat.winRate}</b></span>
-                            <span className="text-emerald-400 font-bold">{strat.pnl}</span>
-                          </div>
                         </div>
                       ))}
                     </div>
@@ -471,7 +416,7 @@ export const TerminalGallery: React.FC = () => {
                 </motion.div>
               )}
 
-              {/* TAB 3: ORDERBOOK L3 */}
+              {/* TAB 3: MARKET DEPTH */}
               {activeTab === 'orderbook' && (
                 <motion.div
                   key="orderbook"
@@ -485,7 +430,7 @@ export const TerminalGallery: React.FC = () => {
                     <div className="md:col-span-2 p-4 rounded-2xl border border-[#38383C] bg-[#151515]">
                       <h4 className="text-sm font-semibold text-white mb-2">Aggregated Multi-Exchange Liquidity Depth</h4>
                       <p className="text-xs text-[#A2A2A8] mb-4">
-                        Sub-millisecond WebSocket ticks coalesced from Binance Futures, Coinbase Prime, and Kraken.
+                        Public spot feeds from Binance, Coinbase and Kraken, side by side. Example prices.
                       </p>
                       <div className="h-64 rounded-xl bg-[#090909] border border-[#222224] p-4 flex flex-col justify-between font-mono text-xs">
                         <div className="flex justify-between text-[#A2A2A8] pb-2 border-b border-[#222224]">
@@ -497,21 +442,21 @@ export const TerminalGallery: React.FC = () => {
                         </div>
                         <div className="space-y-3 py-2">
                           <div className="flex justify-between items-center">
-                            <span className="text-white font-bold">BINANCE US</span>
+                            <span className="text-white font-bold">BINANCE</span>
                             <span className="text-emerald-400">2263.42</span>
                             <span className="text-rose-400">2263.43</span>
                             <span className="text-[#A2A2A8]">0.01 (0.00%)</span>
                             <span className="text-white">52%</span>
                           </div>
                           <div className="flex justify-between items-center">
-                            <span className="text-white font-bold">COINBASE PRIME</span>
+                            <span className="text-white font-bold">COINBASE</span>
                             <span className="text-emerald-400">2263.40</span>
                             <span className="text-rose-400">2263.44</span>
                             <span className="text-[#A2A2A8]">0.04 (0.00%)</span>
                             <span className="text-white">31%</span>
                           </div>
                           <div className="flex justify-between items-center">
-                            <span className="text-white font-bold">KRAKEN GLOBAL</span>
+                            <span className="text-white font-bold">KRAKEN</span>
                             <span className="text-emerald-400">2263.38</span>
                             <span className="text-rose-400">2263.45</span>
                             <span className="text-[#A2A2A8]">0.07 (0.00%)</span>
@@ -519,36 +464,35 @@ export const TerminalGallery: React.FC = () => {
                           </div>
                         </div>
                         <div className="pt-2 border-t border-[#222224] flex justify-between text-[11px] text-[#A2A2A8]">
-                          <span>SYNTHETIC SOR MIDPOINT: <b className="text-white">2263.425 USDT</b></span>
-                          <span>AGGREGATED TICK RATE: <b className="text-emerald-400">1,420 msgs/sec</b></span>
+                          <span>MIDPOINT: <b className="text-white">2263.425 USDT</b></span>
                         </div>
                       </div>
                     </div>
 
                     <div className="p-4 rounded-2xl border border-[#38383C] bg-[#151515] flex flex-col justify-between">
                       <div>
-                        <h4 className="text-sm font-semibold text-white mb-2">Smart Order Router (SOR)</h4>
+                        <h4 className="text-sm font-semibold text-white mb-2">How long a decision takes</h4>
                         <div className="space-y-3 font-mono text-xs mt-4">
                           <div className="p-2.5 rounded-lg bg-[#090909] border border-[#222224]">
-                            <span className="text-[#A2A2A8] text-[10px]">TICK INGEST</span>
-                            <div className="text-white font-bold">0.12 ms</div>
+                            <span className="text-[#A2A2A8] text-[10px]">RULE CHECK, MEDIAN</span>
+                            <div className="text-white font-bold">0.089 ms</div>
                           </div>
                           <div className="p-2.5 rounded-lg bg-[#090909] border border-[#222224]">
-                            <span className="text-[#A2A2A8] text-[10px]">INTERNAL ARBITRAGE SCAN</span>
-                            <div className="text-white font-bold">0.34 ms</div>
+                            <span className="text-[#A2A2A8] text-[10px]">RULE CHECK, 99TH PERCENTILE</span>
+                            <div className="text-white font-bold">0.304 ms</div>
                           </div>
                           <div className="p-2.5 rounded-lg bg-[#090909] border border-[#222224]">
-                            <span className="text-[#A2A2A8] text-[10px]">PRE-TRADE 5-GATE AUDIT</span>
-                            <div className="text-white font-bold">0.18 ms</div>
+                            <span className="text-[#A2A2A8] text-[10px]">AI REVIEW, TIME LIMIT</span>
+                            <div className="text-white font-bold">200 ms, then it stands aside</div>
                           </div>
                           <div className="p-2.5 rounded-lg bg-[#090909] border border-[#222224]">
-                            <span className="text-[#A2A2A8] text-[10px]">TOTAL ROUND-TRIP LATENCY</span>
-                            <div className="text-emerald-400 font-bold">0.84 ms (NY4 Equinix)</div>
+                            <span className="text-[#A2A2A8] text-[10px]">NETWORK TO THE EXCHANGE</span>
+                            <div className="text-emerald-400 font-bold">Depends on your connection</div>
                           </div>
                         </div>
                       </div>
                       <div className="text-[10px] font-mono text-[#A2A2A8] mt-4">
-                        Zero external API calls inside hot 1-second evaluation loop.
+                        Rule timings are from the project README. The rule check makes no network calls.
                       </div>
                     </div>
                   </div>
@@ -569,10 +513,10 @@ export const TerminalGallery: React.FC = () => {
                     <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#222224]">
                       <div>
                         <h4 className="text-sm font-semibold text-white">Laya Multi-Agent Deliberation Chamber</h4>
-                        <p className="text-xs text-[#A2A2A8]">Autonomous local AI committee debating candle close proposals</p>
+                        <p className="text-xs text-[#A2A2A8]">Example of a local AI review of a proposed long entry</p>
                       </div>
                       <span className="px-2.5 py-1 rounded bg-[#222224] border border-[#4D4D51] text-[10px] font-mono text-white">
-                        MODEL: GEMMA 4 (LOCAL)
+                        MODEL: LOCAL, VIA OLLAMA
                       </span>
                     </div>
 
@@ -583,7 +527,7 @@ export const TerminalGallery: React.FC = () => {
                           <span className="text-[#A2A2A8]">WEIGHT: 0.35</span>
                         </div>
                         <p className="text-[#D8D8DC]">
-                          "Identified 4H Bearish Order Block at 2,284.00. Rejection confirmed with 3-candle sweep and volume spike."
+                          "Identified 4H Bearish Order Block at 2,284.00. Rejected there on a 3-candle sweep. A long here buys into resistance."
                         </p>
                       </div>
 
@@ -593,7 +537,7 @@ export const TerminalGallery: React.FC = () => {
                           <span className="text-[#A2A2A8]">WEIGHT: 0.35</span>
                         </div>
                         <p className="text-[#D8D8DC]">
-                          "Sufficient market depth on Binance L3 book. 0.01 USDT spread allows low-slippage entry for $3,500 position."
+                          "The spread is tight at 0.01 USDT, so cost is not the problem. Depth below 2,262 is thin."
                         </p>
                       </div>
 
@@ -603,17 +547,17 @@ export const TerminalGallery: React.FC = () => {
                           <span className="text-[#A2A2A8]">WEIGHT: 0.30</span>
                         </div>
                         <p className="text-[#D8D8DC]">
-                          "BTC correlation at 0.88. Downside momentum in dominant pair validates short thesis. No high-impact macro news scheduled."
+                          "BTC is falling and ETH is following it. That argues against a new long."
                         </p>
                       </div>
 
                       <div className="p-3.5 rounded-xl bg-white/[0.04] border border-[#4D4D51] flex justify-between items-center">
                         <div>
-                          <span className="text-[10px] text-[#A2A2A8] uppercase">CONSENSUS VERDICT</span>
-                          <div className="text-sm font-bold text-white">PROPOSAL APPROVED · CONFIDENCE 85%</div>
+                          <span className="text-[10px] text-[#A2A2A8] uppercase">VERDICT</span>
+                          <div className="text-sm font-bold text-white">LONG REJECTED · STAND ASIDE</div>
                         </div>
-                        <span className="px-3 py-1 rounded-full bg-emerald-400/20 text-emerald-400 border border-emerald-400/40 text-xs font-bold">
-                          GATE 3 READY
+                        <span className="px-3 py-1 rounded-full bg-white/[0.06] text-[#D8D8DC] border border-[#4D4D51] text-xs font-bold">
+                          NO ORDER
                         </span>
                       </div>
                     </div>
@@ -635,36 +579,27 @@ export const TerminalGallery: React.FC = () => {
                     <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#222224]">
                       <div>
                         <h4 className="text-sm font-semibold text-white">5-Gate Quantitative Risk Governor</h4>
-                        <p className="text-xs text-[#A2A2A8]">Fail-closed deterministic pre-trade validation checklist</p>
+                        <p className="text-xs text-[#A2A2A8]">All five must pass before live trading can be switched on</p>
                       </div>
                       <span className="px-2.5 py-1 rounded bg-rose-500/20 border border-rose-500/40 text-[10px] font-mono text-rose-300">
-                        KILL-SWITCH ARMED
+                        PAPER UNTIL ALL PASS
                       </span>
                     </div>
 
                     <div className="space-y-2.5 font-mono text-xs">
-                      {[
-                        { gate: 'GATE 01', name: 'Forward Operation Verification', rule: 'Must operate in forward mode for >= 28 calendar days', status: 'VERIFIED (34 DAYS)', ok: true },
-                        { gate: 'GATE 02', name: 'Statistical Trade Threshold', rule: 'Requires >= 100 closed forward trades across market regimes', status: 'VERIFIED (142 TRADES)', ok: true },
-                        { gate: 'GATE 03', name: 'Deflated Sharpe Ratio (DSR)', rule: 'DSR must exceed 0.95 threshold controlling for data snooping', status: 'VERIFIED (DSR 0.98)', ok: true },
-                        { gate: 'GATE 04', name: 'Statutory Indian Tax Regime', rule: 'Enforces 30% Flat VDA Tax + 1% TDS with strict zero loss set-off', status: 'ACTIVE IN PIPELINE', ok: true },
-                        { gate: 'GATE 05', name: 'Persistent Drawdown Bound', rule: 'Daily loss halt ($500 limit) and maximum drawdown threshold (8%)', status: 'ARMED (MAX DD: 4.12%)', ok: true },
-                      ].map((g, i) => (
+                      {GATES.map((g, i) => (
                         <div key={i} className="p-3 rounded-xl bg-[#090909] border border-[#222224] flex items-center justify-between gap-4">
                           <div className="flex items-center gap-3">
                             <div className="w-6 h-6 rounded-full bg-emerald-400/20 text-emerald-400 flex items-center justify-center text-[10px] shrink-0">
-                              ✓
+                              {i + 1}
                             </div>
                             <div>
                               <div className="text-xs font-bold text-white flex items-center gap-2">
-                                <span>{g.gate}: {g.name}</span>
+                                <span>GATE {i + 1}: {g.name}</span>
                               </div>
                               <p className="text-[11px] text-[#A2A2A8]">{g.rule}</p>
                             </div>
                           </div>
-                          <span className="text-[10px] px-2.5 py-1 rounded bg-[#151515] border border-[#38383C] text-emerald-400 font-bold shrink-0">
-                            {g.status}
-                          </span>
                         </div>
                       ))}
                     </div>

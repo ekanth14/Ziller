@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ExternalLink,
@@ -19,6 +19,7 @@ import {
   Check,
   Send,
 } from 'lucide-react';
+import { submitProposal } from '../lib/submitProposal';
 
 interface CollaborateFormData {
   fullName: string;
@@ -31,6 +32,13 @@ interface CollaborateFormData {
   termsAccepted: boolean;
 }
 
+type FormErrors = Partial<Record<keyof CollaborateFormData, string>>;
+
+// The API names one field differently from the form.
+const SERVER_FIELDS: Record<string, keyof CollaborateFormData> = {
+  name: 'fullName', email: 'email', github: 'github', linkedin: 'linkedin', website: 'website', track: 'track', message: 'message',
+};
+
 const INITIAL_FORM: CollaborateFormData = {
   fullName: '',
   email: '',
@@ -39,7 +47,7 @@ const INITIAL_FORM: CollaborateFormData = {
   website: '',
   track: 'Quantitative Strategy Research',
   message: '',
-  termsAccepted: true,
+  termsAccepted: false,
 };
 
 const COLLAB_TRACKS = [
@@ -71,8 +79,9 @@ const COLLAB_TRACKS = [
 ];
 
 export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone = false }) => {
+  const Heading = isStandalone ? 'h1' : 'h2';
   const [formData, setFormData] = useState<CollaborateFormData>(INITIAL_FORM);
-  const [errors, setErrors] = useState<Partial<Record<keyof CollaborateFormData, string>>>({});
+  const [errors, setErrors] = useState<FormErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedData, setSubmittedData] = useState<{
     id: string;
@@ -81,9 +90,24 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
     github: string;
   } | null>(null);
   const [copiedId, setCopiedId] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  // The confirmation replaces the form after an animation. Focus it when it appears, for keyboard and screen-reader users.
+  const successHeading = useCallback((heading: HTMLHeadingElement | null) => heading?.focus(), []);
+
+  const showErrors = (errs: FormErrors) => {
+    setErrors(errs);
+    const first = Object.keys(errs)[0];
+    if (first) document.getElementById(`collab-${first}`)?.focus();
+  };
+
+  const fieldProps = (key: keyof CollaborateFormData) => ({
+    id: `collab-${key}`,
+    'aria-invalid': Boolean(errors[key]),
+    'aria-describedby': errors[key] ? `collab-${key}-error` : undefined,
+  });
 
   const validate = (): boolean => {
-    const errs: Partial<Record<keyof CollaborateFormData, string>> = {};
+    const errs: FormErrors = {};
 
     if (!formData.fullName.trim()) {
       errs.fullName = 'Full name or professional moniker is required.';
@@ -96,35 +120,22 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
     }
 
     if (!formData.github.trim()) {
-      errs.github = 'GitHub profile URL or username is required.';
-    } else {
-      const cleanGh = formData.github.trim();
-      if (!cleanGh.includes('github.com') && !/^[a-zA-Z0-9-]+$/.test(cleanGh.replace(/^@/, ''))) {
-        errs.github = 'Please enter a valid GitHub profile URL or handle.';
-      }
+      errs.github = 'GitHub profile link or username is required.';
     }
 
     if (!formData.linkedin.trim()) {
-      errs.linkedin = 'LinkedIn profile URL or handle is required.';
-    } else {
-      const cleanLi = formData.linkedin.trim();
-      if (!cleanLi.includes('linkedin.com') && cleanLi.length < 3) {
-        errs.linkedin = 'Please enter a valid LinkedIn profile URL or handle.';
-      }
+      errs.linkedin = 'LinkedIn profile link or username is required.';
     }
 
-    if (formData.website.trim()) {
-      const w = formData.website.trim();
-      if (!w.includes('.') || w.length < 4) {
-        errs.website = 'Please enter a valid domain or URL (e.g. portfolio.dev).';
-      }
+    if (formData.message.trim().length < 10) {
+      errs.message = 'Please describe your proposal in at least 10 characters.';
     }
 
     if (!formData.termsAccepted) {
       errs.termsAccepted = 'Please acknowledge the research collaboration principles.';
     }
 
-    setErrors(errs);
+    showErrors(errs);
     return Object.keys(errs).length === 0;
   };
 
@@ -133,70 +144,33 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
     if (!validate()) return;
 
     setIsSubmitting(true);
+    setFormError(null);
 
-    // Format fields
-    const ghUrl = formData.github.includes('github.com')
-      ? formData.github.trim()
-      : `https://github.com/${formData.github.trim().replace(/^@/, '')}`;
-
-    const liUrl = formData.linkedin.includes('linkedin.com')
-      ? formData.linkedin.trim()
-      : `https://linkedin.com/in/${formData.linkedin.trim().replace(/^@/, '')}`;
-
-    const webUrl = formData.website.trim()
-      ? formData.website.startsWith('http')
-        ? formData.website.trim()
-        : `https://${formData.website.trim()}`
-      : '';
-
-    const payload = {
+    const website = formData.website.trim();
+    const result = await submitProposal({
       name: formData.fullName.trim(),
-      email: formData.email.trim().toLowerCase(),
-      github: ghUrl,
-      linkedin: liUrl,
-      website: webUrl,
+      email: formData.email.trim(),
+      github: formData.github.trim(),
+      linkedin: formData.linkedin.trim(),
+      website: website && !/^https?:/i.test(website) ? `https://${website}` : website,
       track: formData.track,
       message: formData.message.trim(),
-    };
-
-    let responseCollabId = `COL-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
-
-    try {
-      const res = await fetch('/api/collaborate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.collab_id) {
-          responseCollabId = data.collab_id;
-        }
-      }
-    } catch {
-      // Offline fallback: Buffer in localStorage for zero data loss
-      try {
-        const pending = JSON.parse(localStorage.getItem('zillers_pending_collabs') || '[]');
-        pending.push({ ...payload, id: responseCollabId, bufferedAt: new Date().toISOString() });
-        localStorage.setItem('zillers_pending_collabs', JSON.stringify(pending));
-      } catch {
-        // localStorage not available
-      }
-    }
-
-    // Artificial brief pause for polished tactile feedback
-    await new Promise((r) => setTimeout(r, 600));
-
-    setSubmittedData({
-      id: responseCollabId,
-      timestamp: new Date().toISOString(),
-      email: payload.email,
-      github: ghUrl,
     });
     setIsSubmitting(false);
+
+    if (!result.ok) {
+      const field = result.field ? SERVER_FIELDS[result.field] : undefined;
+      if (field && field !== 'track') showErrors({ [field]: result.error });
+      else setFormError(result.error);
+      return;
+    }
+
+    setSubmittedData({
+      id: result.id,
+      timestamp: new Date().toISOString(),
+      email: formData.email.trim(),
+      github: formData.github.trim(),
+    });
   };
 
   const handleCopyId = () => {
@@ -210,6 +184,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
     setSubmittedData(null);
     setFormData(INITIAL_FORM);
     setErrors({});
+    setFormError(null);
   };
 
   return (
@@ -232,9 +207,9 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
             <span>Open Quantitative Engineering</span>
           </div>
 
-          <h2 className="text-3xl sm:text-5xl md:text-6xl font-semibold tracking-[-0.03em] text-metallic leading-tight">
+          <Heading className="text-3xl sm:text-5xl md:text-6xl font-semibold tracking-[-0.03em] text-metallic leading-tight">
             Collaborate and build together.
-          </h2>
+          </Heading>
 
           <p className="text-sm sm:text-base text-[#A2A2A8] font-light leading-relaxed">
             ZILLERS is engineered in the open under{' '}
@@ -272,11 +247,11 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                         <CheckCircle2 className="w-5 h-5 text-[#F4F4F5]" />
                       </div>
                       <div>
-                        <h3 className="text-lg font-semibold text-[#F4F4F5] tracking-tight">
-                          Proposal Logged Successfully
+                        <h3 ref={successHeading} tabIndex={-1} className="text-lg font-semibold text-[#F4F4F5] tracking-tight focus:outline-none">
+                          Proposal received
                         </h3>
                         <p className="text-xs font-mono text-[#A2A2A8]">
-                          Receipt dispatched to{' '}
+                          Saved with the{' '}
                           <a
                             href="https://ziennexus.app/"
                             target="_blank"
@@ -286,7 +261,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                           >
                             Zien Organisation
                           </a>{' '}
-                          Research Desk
+                          research desk
                         </p>
                       </div>
                     </div>
@@ -302,6 +277,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                             onClick={handleCopyId}
                             className="text-[#A2A2A8] hover:text-[#F4F4F5] p-1 transition-colors"
                             title="Copy ID"
+                            aria-label="Copy reference"
                           >
                             {copiedId ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                           </button>
@@ -314,15 +290,8 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                       </div>
 
                       <div className="flex justify-between items-center text-[11px]">
-                        <span className="text-[#A2A2A8]">GitHub Repository Handle</span>
-                        <a
-                          href={submittedData.github}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[#F4F4F5] underline hover:text-white"
-                        >
-                          {submittedData.github.replace('https://github.com/', '@')}
-                        </a>
+                        <span className="text-[#A2A2A8]">GitHub Profile</span>
+                        <span className="text-[#F4F4F5] break-all text-right">{submittedData.github}</span>
                       </div>
 
                       <div className="flex justify-between items-center text-[11px]">
@@ -332,14 +301,10 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                     </div>
 
                     <div className="rounded-2xl border border-[#222224] bg-[#050505] p-4 text-xs text-[#A2A2A8] leading-relaxed space-y-2">
-                      <p className="font-semibold text-[#D8D8DC]">Next Steps in Review:</p>
+                      <p className="font-semibold text-[#D8D8DC]">What happens next</p>
                       <p>
-                        1. A quantitative researcher will review your GitHub repositories and contributions for technical
-                        alignment with ZILLERS and Laya AI.
-                      </p>
-                      <p>
-                        2. You will receive an invitation via email to join our collaborative workspace, issue tracker,
-                        and research syncs.
+                        We read every proposal and look at your GitHub work. If it is a fit, we will write to you at the
+                        address above. Keep the reference in case you need to follow up.
                       </p>
                     </div>
 
@@ -355,7 +320,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                   </motion.div>
                 ) : (
                   /* Input Form */
-                  <form onSubmit={handleSubmit} className="space-y-6">
+                  <form onSubmit={handleSubmit} noValidate className="space-y-6">
                     <div className="border-b border-[#222224] pb-4 mb-2">
                       <h3 className="text-xl font-semibold text-[#F4F4F5] tracking-tight">
                         Collaborator Credentials
@@ -367,7 +332,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
 
                     {/* Full Name */}
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
+                      <label htmlFor="collab-fullName" className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
                         Full Name / Moniker <span className="text-rose-400">*</span>
                       </label>
                       <div className="relative">
@@ -376,14 +341,16 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                         </div>
                         <input
                           type="text"
+                          {...fieldProps('fullName')}
+                          autoComplete="name"
                           value={formData.fullName}
                           onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
                           placeholder="e.g. Alex Vance or quant_trader_42"
-                          className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl pl-10 pr-4 py-2.5 text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors"
+                          className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl pl-10 pr-4 py-2.5 text-base sm:text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors"
                         />
                       </div>
                       {errors.fullName && (
-                        <p className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
+                        <p id="collab-fullName-error" role="alert" className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
                           <AlertCircle className="w-3 h-3" /> {errors.fullName}
                         </p>
                       )}
@@ -391,7 +358,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
 
                     {/* Email ID */}
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
+                      <label htmlFor="collab-email" className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
                         Email Address <span className="text-rose-400">*</span>
                       </label>
                       <div className="relative">
@@ -400,14 +367,16 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                         </div>
                         <input
                           type="email"
+                          {...fieldProps('email')}
+                          autoComplete="email"
                           value={formData.email}
                           onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                           placeholder="e.g. alex@institution.edu or alex@quant.io"
-                          className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl pl-10 pr-4 py-2.5 text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors"
+                          className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl pl-10 pr-4 py-2.5 text-base sm:text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors"
                         />
                       </div>
                       {errors.email && (
-                        <p className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
+                        <p id="collab-email-error" role="alert" className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
                           <AlertCircle className="w-3 h-3" /> {errors.email}
                         </p>
                       )}
@@ -417,7 +386,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       {/* GitHub Profile */}
                       <div className="space-y-1.5">
-                        <label className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
+                        <label htmlFor="collab-github" className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
                           GitHub Profile <span className="text-rose-400">*</span>
                         </label>
                         <div className="relative">
@@ -426,14 +395,15 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                           </div>
                           <input
                             type="text"
-                            value={formData.github}
+                            {...fieldProps('github')}
+                          value={formData.github}
                             onChange={(e) => setFormData({ ...formData, github: e.target.value })}
                             placeholder="github.com/username or @handle"
-                            className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl pl-10 pr-4 py-2.5 text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors"
+                            className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl pl-10 pr-4 py-2.5 text-base sm:text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors"
                           />
                         </div>
                         {errors.github && (
-                          <p className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
+                          <p id="collab-github-error" role="alert" className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
                             <AlertCircle className="w-3 h-3" /> {errors.github}
                           </p>
                         )}
@@ -441,7 +411,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
 
                       {/* LinkedIn Profile */}
                       <div className="space-y-1.5">
-                        <label className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
+                        <label htmlFor="collab-linkedin" className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
                           LinkedIn Profile <span className="text-rose-400">*</span>
                         </label>
                         <div className="relative">
@@ -450,14 +420,15 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                           </div>
                           <input
                             type="text"
-                            value={formData.linkedin}
+                            {...fieldProps('linkedin')}
+                          value={formData.linkedin}
                             onChange={(e) => setFormData({ ...formData, linkedin: e.target.value })}
                             placeholder="linkedin.com/in/username"
-                            className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl pl-10 pr-4 py-2.5 text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors"
+                            className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl pl-10 pr-4 py-2.5 text-base sm:text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors"
                           />
                         </div>
                         {errors.linkedin && (
-                          <p className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
+                          <p id="collab-linkedin-error" role="alert" className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
                             <AlertCircle className="w-3 h-3" /> {errors.linkedin}
                           </p>
                         )}
@@ -467,7 +438,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                     {/* Personal or Company Website (Optional) */}
                     <div className="space-y-1.5">
                       <div className="flex justify-between items-center">
-                        <label className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
+                        <label htmlFor="collab-website" className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
                           Personal or Company Website
                         </label>
                         <span className="text-[10px] font-mono text-[#A2A2A8]/60 uppercase">Optional</span>
@@ -478,14 +449,16 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                         </div>
                         <input
                           type="text"
+                          {...fieldProps('website')}
+                          autoComplete="url"
                           value={formData.website}
                           onChange={(e) => setFormData({ ...formData, website: e.target.value })}
                           placeholder="https://portfolio.dev or company.com"
-                          className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl pl-10 pr-4 py-2.5 text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors"
+                          className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl pl-10 pr-4 py-2.5 text-base sm:text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors"
                         />
                       </div>
                       {errors.website && (
-                        <p className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
+                        <p id="collab-website-error" role="alert" className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
                           <AlertCircle className="w-3 h-3" /> {errors.website}
                         </p>
                       )}
@@ -493,13 +466,14 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
 
                     {/* Track Selection */}
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
+                      <label htmlFor="collab-track" className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
                         Primary Research & Engineering Focus
                       </label>
                       <select
-                        value={formData.track}
+                        {...fieldProps('track')}
+                          value={formData.track}
                         onChange={(e) => setFormData({ ...formData, track: e.target.value })}
-                        className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl px-4 py-2.5 text-xs text-[#F4F4F5] focus:outline-none transition-colors font-sans cursor-pointer"
+                        className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl px-4 py-2.5 text-base sm:text-xs text-[#F4F4F5] focus:outline-none transition-colors font-sans cursor-pointer"
                       >
                         {COLLAB_TRACKS.map((t) => (
                           <option key={t.id} value={t.id} className="bg-[#151515] text-[#F4F4F5]">
@@ -512,18 +486,23 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                     {/* Brief Proposal / Notes */}
                     <div className="space-y-1.5">
                       <div className="flex justify-between items-center">
-                        <label className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
-                          Proposal / Contribution Focus
+                        <label htmlFor="collab-message" className="block text-xs font-mono uppercase tracking-wider text-[#A2A2A8]">
+                          Proposal / Contribution Focus <span className="text-rose-400">*</span>
                         </label>
-                        <span className="text-[10px] font-mono text-[#A2A2A8]/60 uppercase">Optional</span>
                       </div>
                       <textarea
                         rows={3}
-                        value={formData.message}
+                        {...fieldProps('message')}
+                          value={formData.message}
                         onChange={(e) => setFormData({ ...formData, message: e.target.value })}
                         placeholder="Tell us what you'd like to build, an academic paper you'd like to implement, or an algorithmic model to integrate into ZILLERS..."
-                        className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl p-3 text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors resize-none"
+                        className="w-full bg-[#151515] border border-[#38383C] focus:border-[#F4F4F5] rounded-xl p-3 text-base sm:text-xs text-[#F4F4F5] placeholder:text-[#A2A2A8]/50 focus:outline-none transition-colors resize-none"
                       />
+                      {errors.message && (
+                        <p id="collab-message-error" role="alert" className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
+                          <AlertCircle className="w-3 h-3" /> {errors.message}
+                        </p>
+                      )}
                     </div>
 
                     {/* Open Research Agreement Checkbox */}
@@ -531,6 +510,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                       <label className="flex items-start gap-2.5 cursor-pointer">
                         <input
                           type="checkbox"
+                          {...fieldProps('termsAccepted')}
                           checked={formData.termsAccepted}
                           onChange={(e) => setFormData({ ...formData, termsAccepted: e.target.checked })}
                           className="mt-0.5 rounded border-[#4D4D51] bg-[#151515] text-white focus:ring-0 cursor-pointer"
@@ -550,11 +530,21 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                         </span>
                       </label>
                       {errors.termsAccepted && (
-                        <p className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
+                        <p id="collab-termsAccepted-error" role="alert" className="text-[11px] text-rose-400 flex items-center gap-1 font-mono">
                           <AlertCircle className="w-3 h-3" /> {errors.termsAccepted}
                         </p>
                       )}
                     </div>
+
+                    <p className="text-[11px] text-[#A2A2A8] leading-relaxed">
+                      We store what you enter here and your IP address, so we can review your proposal and limit spam.
+                    </p>
+
+                    {formError && (
+                      <p role="alert" className="rounded-xl border border-rose-800/60 bg-rose-950/40 px-4 py-3 text-xs text-rose-200 flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0" /> <span>{formError}</span>
+                      </p>
+                    )}
 
                     {/* Submit Button */}
                     <button
@@ -565,7 +555,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                       {isSubmitting ? (
                         <>
                           <div className="w-4 h-4 border-2 border-[#050505] border-t-transparent rounded-full animate-spin" />
-                          <span>Dispatching Proposal...</span>
+                          <span>Sending your proposal…</span>
                         </>
                       ) : (
                         <>
@@ -611,7 +601,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                   <div>
                     <h4 className="font-semibold text-[#F4F4F5]">Deterministic Risk Architecture</h4>
                     <p className="text-[#A2A2A8] text-[11px] font-light">
-                      All execution and decision modules must conform to the 5-Gate governor safeguards and zero-latency fail-safes.
+                      All execution and decision modules must conform to the 5-Gate governor and fail closed.
                     </p>
                   </div>
                 </div>
@@ -629,9 +619,9 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
                 <div className="flex items-start gap-3">
                   <Code2 className="w-4 h-4 text-[#D8D8DC] mt-0.5 shrink-0" />
                   <div>
-                    <h4 className="font-semibold text-[#F4F4F5]">Clean Python & Rust Ecosystem</h4>
+                    <h4 className="font-semibold text-[#F4F4F5]">Clean Python & C++ Ecosystem</h4>
                     <p className="text-[#A2A2A8] text-[11px] font-light">
-                      Zero unvetted runtime dependencies. High test coverage (pytest/cargo test) and reproducible environment locks.
+                      Zero unvetted runtime dependencies. High test coverage (pytest) and reproducible environment locks.
                     </p>
                   </div>
                 </div>
@@ -659,7 +649,7 @@ export const Collaborate: React.FC<{ isStandalone?: boolean }> = ({ isStandalone
               </div>
               <div className="flex justify-between text-[#A2A2A8] text-[11px]">
                 <span>LICENSE TYPE</span>
-                <span className="text-[#D8D8DC]">Open Academic & Personal Research</span>
+                <span className="text-[#D8D8DC]">MIT</span>
               </div>
               <div className="pt-2 text-[10px] text-[#A2A2A8]/70 border-t border-[#222224] leading-relaxed">
                 Accepted researchers receive direct compute allocation grants for local GPU training and market depth ingest clusters.

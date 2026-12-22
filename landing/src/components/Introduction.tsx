@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Terminal, Shield, Zap, ArrowUpRight, Github, Code2 } from 'lucide-react';
-import zillersShowcaseLogo from '../assets/zillers-showcase-logo.png';
+import zillersShowcaseLogo from '../assets/zillers-showcase-logo.webp';
 import zillersEmblem from '../assets/emblem.png';
 import { KarnatakaFlagEmoji, IndiaFlagEmoji } from './FlagEmoji';
 
@@ -102,7 +102,7 @@ export const Introduction: React.FC = () => {
 
           <div className="mt-10 grid grid-cols-2 gap-6 pt-6 border-t border-[#38383C]">
             <div>
-              <div className="text-2xl font-mono font-bold text-white tracking-tight">0.00%</div>
+              <div className="text-2xl font-mono font-bold text-white tracking-tight">₹0</div>
               <div className="text-xs text-[#A2A2A8] mt-1 font-mono uppercase">Subscription Cost</div>
             </div>
             <div>
@@ -133,6 +133,7 @@ export const Introduction: React.FC = () => {
               <img
                 src={zillersShowcaseLogo}
                 alt="ZILLERS Official Logo"
+                loading="lazy"
                 className="w-52 sm:w-60 object-contain filter drop-shadow-[0_8px_30px_rgba(255,255,255,0.08)] relative z-10 transition-transform duration-300 group-hover:scale-105"
                 onError={(e) => {
                   (e.target as HTMLImageElement).src = zillersEmblem;
@@ -156,7 +157,7 @@ export const Introduction: React.FC = () => {
                 <div>
                   <h4 className="text-xs font-semibold text-[#F4F4F5] uppercase tracking-wide">Deterministic Execution</h4>
                   <p className="text-[11px] text-[#A2A2A8] mt-0.5 leading-snug">
-                    Zero latency emotional drift. Execution logic enforces mathematically verified entry and exit conditions.
+                    The same rules on every candle. Entries and exits follow written conditions, not mood.
                   </p>
                 </div>
               </div>

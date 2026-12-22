@@ -20,7 +20,7 @@ export const LayaAISection: React.FC = () => {
           <div className="w-full max-w-md aspect-square rounded-3xl border border-[#4D4D51] bg-[#090909] p-8 flex flex-col justify-between shadow-2xl relative overflow-hidden technical-grid">
             <div className="flex items-center justify-between text-[10px] font-mono text-[#A2A2A8]">
               <span>LAYA MULTI-AGENT TOPOLOGY</span>
-              <span className="text-[#D8D8DC]">LOCAL RUNTIME: GEMMA 4</span>
+              <span className="text-[#D8D8DC]">LOCAL RUNTIME: OLLAMA</span>
             </div>
 
             {/* Central Node Lattice Graphic */}
@@ -97,7 +97,7 @@ export const LayaAISection: React.FC = () => {
               <div>
                 <h4 className="text-sm font-semibold text-[#F4F4F5]">Local Inference Independence</h4>
                 <p className="text-xs text-[#A2A2A8] mt-1 leading-relaxed">
-                  Engineered to operate on self-hosted local checkpoints (such as Gemma 4 via Ollama). Zero trade information or prompt context ever leaves the local machine.
+                  Engineered to operate on self-hosted local checkpoints (such as Qwen 3 through Ollama). Zero trade information or prompt context ever leaves the local machine.
                 </p>
               </div>
             </div>

@@ -25,6 +25,7 @@ interface CodeSnippet {
 }
 
 export const SetupGuide: React.FC<{ isStandalone?: boolean }> = ({ isStandalone = false }) => {
+  const Heading = isStandalone ? 'h1' : 'h2';
   const [copiedIndex, setCopiedIndex] = useState<string | null>(null);
   const [activeOS, setActiveOS] = useState<'windows' | 'posix'>('windows');
 
@@ -44,8 +45,8 @@ export const SetupGuide: React.FC<{ isStandalone?: boolean }> = ({ isStandalone 
     },
     {
       num: '02',
-      title: 'Create & Activate Python 3.12+ Virtual Environment',
-      desc: 'Isolate dependencies using Python 3.12 or newer. The core backend uses pure standard library with zero external runtime dependencies.',
+      title: 'Create a Python Environment & Install Packages',
+      desc: 'Use Python 3.11 or newer. The virtual environment keeps these packages separate from the rest of your system.',
       windowsCmd: `python -m venv venv\n.\\venv\\Scripts\\Activate.ps1\npip install -r requirements.txt`,
       posixCmd: `python3 -m venv venv\nsource venv/bin/activate\npip install -r requirements.txt`,
     },
@@ -59,21 +60,21 @@ export const SetupGuide: React.FC<{ isStandalone?: boolean }> = ({ isStandalone 
     {
       num: '04',
       title: 'Configure Optional Local Laya AI Copilot (Ollama)',
-      desc: 'If running local Tier 2 deliberative AI reasoning, launch Ollama with Gemma 4 or lightweight model weights. If unavailable, the engine gracefully falls closed without crashing.',
-      windowsCmd: `ollama run gemma:2b\n# Laya evaluator connects automatically to http://localhost:11434`,
-      posixCmd: `ollama run gemma:2b\n# Laya evaluator connects automatically to http://localhost:11434`,
+      desc: 'If running local Tier 2 deliberative AI reasoning, install Ollama and download the default model. Without it, the terminal still runs and the AI step stands aside.',
+      windowsCmd: `ollama pull qwen3:8b\n# ZILLERS connects to Ollama at http://127.0.0.1:11434`,
+      posixCmd: `ollama pull qwen3:8b\n# ZILLERS connects to Ollama at http://127.0.0.1:11434`,
     },
     {
       num: '05',
       title: 'Launch the Institutional Trading Terminal',
-      desc: 'Start the asynchronous multi-threaded WebSocket server and dashboard server on port 8900.',
-      windowsCmd: `$env:ADMIN_INITIAL_PASSWORD="YourSecurePassword2026!"; python -m cryptoscope.dashboard --port 8900`,
-      posixCmd: `export ADMIN_INITIAL_PASSWORD="YourSecurePassword2026!" && python3 -m cryptoscope.dashboard --port 8900`,
+      desc: 'Choose the admin email and a password of at least 12 characters, then start ZILLERS and open http://localhost:8900.',
+      windowsCmd: `$env:ADMIN_EMAIL="you@example.com"\n$env:ADMIN_INITIAL_PASSWORD="a long password of your own"\npython -m cryptoscope.dashboard --port 8900`,
+      posixCmd: `export ADMIN_EMAIL="you@example.com"\nexport ADMIN_INITIAL_PASSWORD="a long password of your own"\npython3 -m cryptoscope.dashboard --port 8900`,
     },
     {
       num: '06',
       title: 'Execute Automated Verification & Test Suite',
-      desc: 'Run the full institutional test suite covering 111+ tests for 5-Gate governor safeguards, scrypt auth, and microstructure calculations.',
+      desc: 'Run the tests for the risk governor, sign-in and market calculations.',
       windowsCmd: `pytest -v`,
       posixCmd: `pytest -v`,
     },
@@ -99,9 +100,9 @@ export const SetupGuide: React.FC<{ isStandalone?: boolean }> = ({ isStandalone 
             <span>Developer Documentation · Setup Guide</span>
           </div>
 
-          <h2 className="text-3xl sm:text-5xl md:text-6xl font-semibold tracking-[-0.03em] text-metallic leading-tight">
+          <Heading className="text-3xl sm:text-5xl md:text-6xl font-semibold tracking-[-0.03em] text-metallic leading-tight">
             Installation and setup.
-          </h2>
+          </Heading>
 
           <p className="text-sm sm:text-base text-[#A2A2A8] font-light leading-relaxed">
             Get ZILLERS running locally in minutes. Follow this step-by-step engineering guide to configure
@@ -114,6 +115,7 @@ export const SetupGuide: React.FC<{ isStandalone?: boolean }> = ({ isStandalone 
               <button
                 type="button"
                 onClick={() => setActiveOS('windows')}
+                aria-pressed={activeOS === 'windows'}
                 className={`px-4 py-1.5 rounded-lg text-xs font-mono transition-all ${
                   activeOS === 'windows'
                     ? 'bg-[#222224] text-white font-semibold border border-[#4D4D51] shadow'
@@ -125,6 +127,7 @@ export const SetupGuide: React.FC<{ isStandalone?: boolean }> = ({ isStandalone 
               <button
                 type="button"
                 onClick={() => setActiveOS('posix')}
+                aria-pressed={activeOS === 'posix'}
                 className={`px-4 py-1.5 rounded-lg text-xs font-mono transition-all ${
                   activeOS === 'posix'
                     ? 'bg-[#222224] text-white font-semibold border border-[#4D4D51] shadow'
@@ -141,9 +144,9 @@ export const SetupGuide: React.FC<{ isStandalone?: boolean }> = ({ isStandalone 
         <div className="mb-12 p-6 rounded-2xl border border-[#38383C] bg-[#090909] grid grid-cols-1 md:grid-cols-3 gap-6 font-mono text-xs">
           <div className="space-y-1">
             <span className="text-[#A2A2A8] text-[10px] uppercase">PREREQUISITE 01</span>
-            <div className="text-sm font-bold text-white">Python 3.12+</div>
+            <div className="text-sm font-bold text-white">Python 3.11+</div>
             <p className="text-[#A2A2A8] text-[11px] font-sans">
-              Pure stdlib backend. Built-in SQLite, scrypt hashing, and asyncio feeds.
+              Runs the terminal. Data is kept in a local SQLite file.
             </p>
           </div>
           <div className="space-y-1">
@@ -237,24 +240,24 @@ export const SetupGuide: React.FC<{ isStandalone?: boolean }> = ({ isStandalone 
           </div>
 
           <p className="text-xs text-[#A2A2A8] leading-relaxed">
-            By default, ZILLERS starts in **Paper Trading Mode** with simulated execution and zero risk to real capital.
-            The **5-Gate Risk Governor** prevents live execution until your strategies have been forward-tested across 28+ calendar days,
+            By default, ZILLERS starts in <strong className="text-[#F4F4F5]">paper trading mode</strong> with simulated execution and zero risk to real capital.
+            The <strong className="text-[#F4F4F5]">5-Gate Risk Governor</strong> prevents live execution until your strategies have been forward-tested across 28+ calendar days,
             completed 100+ simulated trades, and verified statistical significance under Deflated Sharpe Ratio (DSR &ge; 0.95).
           </p>
 
           <div className="pt-2 flex flex-wrap items-center gap-4 text-xs font-mono">
             <a
-              href="/"
+              href="https://github.com/ekanth14/Ziller"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#F4F4F5] text-[#050505] font-semibold hover:bg-white transition-all shadow"
             >
-              <span>Launch Live Terminal Enclave</span>
+              <span>View the source on GitHub</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
 
             <a
-              href="#collaborate"
+              href="/collaborate"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-[#4D4D51] bg-[#151515] text-[#D8D8DC] hover:text-white hover:border-white transition-all"
             >
               <span>Submit Research Collaboration</span>

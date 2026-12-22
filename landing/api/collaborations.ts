@@ -1,22 +1,8 @@
-import { verifyOperatorCookie, jsonForScript } from '../lib/server/form-security.js';
+import { verifyOperatorCookie, jsonForScript, readCookie } from '../lib/server/form-security.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { createClient } from '@supabase/supabase-js';
+import { listProposals, type Proposal } from '../lib/server/proposals.js';
 
 const MASTER_PASSCODE = process.env.COLLAB_DESK_PASSCODE || '';
-const SUPABASE_URL = process.env.SUPABASE_URL || '';
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-
-function parseCookies(cookieHeader: string | undefined): Record<string, string> {
-  const list: Record<string, string> = {};
-  if (!cookieHeader) return list;
-  cookieHeader.split(';').forEach((cookie) => {
-    const parts = cookie.split('=');
-    if (parts.length >= 2) {
-      list[parts[0].trim()] = decodeURIComponent(parts.slice(1).join('=').trim());
-    }
-  });
-  return list;
-}
 
 function renderLockedScreenHtml(): string {
   return `<!DOCTYPE html>
@@ -694,15 +680,15 @@ function renderUnlockedDashboardHtml(records: Array<Record<string, any>>): strin
         const card = document.createElement('div');
         card.className = 'proposal-card';
 
-        const githubLink = r.github ? \`<a href="\${escapeAttr(r.github)}" target="_blank" rel="noopener noreferrer" class="profile-link">GitHub ↗</a>\` : '';
-        const linkedinLink = r.linkedin ? \`<a href="\${escapeAttr(r.linkedin)}" target="_blank" rel="noopener noreferrer" class="profile-link">LinkedIn ↗</a>\` : '';
-        const websiteLink = r.website ? \`<a href="\${escapeAttr(r.website)}" target="_blank" rel="noopener noreferrer" class="profile-link">Website ↗</a>\` : '';
+        const githubLink = r.github ? \`<a href="\${escapeAttr(profileHref(r.github, 'https://github.com/'))}" target="_blank" rel="noopener noreferrer" class="profile-link">GitHub ↗</a>\` : '';
+        const linkedinLink = r.linkedin ? \`<a href="\${escapeAttr(profileHref(r.linkedin, 'https://www.linkedin.com/in/'))}" target="_blank" rel="noopener noreferrer" class="profile-link">LinkedIn ↗</a>\` : '';
+        const websiteLink = r.website ? \`<a href="\${escapeAttr(profileHref(r.website, 'https://'))}" target="_blank" rel="noopener noreferrer" class="profile-link">Website ↗</a>\` : '';
 
         card.innerHTML = \`
           <div class="card-top">
             <div style="display: flex; align-items: center; gap: 8px;">
               <span class="ref-pill" onclick="copyToClipboard('\${r.id}', 'Reference ID')" title="Click to copy ID">\${escapeHtml(r.id)}</span>
-              <span class="status-badge" style="padding: 2px 8px; font-size: 10px;">VERIFIED PROPOSAL</span>
+              <span class="status-badge" style="padding: 2px 8px; font-size: 10px;">RECEIVED</span>
             </div>
             <div class="timestamp">\${formatDate(r.timestamp)}</div>
           </div>
@@ -733,6 +719,11 @@ function renderUnlockedDashboardHtml(records: Array<Record<string, any>>): strin
 
     function escapeHtml(str) {
       return (str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    // Older rows can hold a bare handle instead of a link.
+    function profileHref(value, base) {
+      const v = String(value || '');
+      return /^https?:\\/\\//i.test(v) ? v : base + v.replace(/^@/, '');
     }
     function escapeAttr(str) { return (str || '').replace(/"/g, '&quot;'); }
 
@@ -768,7 +759,8 @@ function renderUnlockedDashboardHtml(records: Array<Record<string, any>>): strin
 
       let csv = headers.join(',') + '\\n';
       rows.forEach(row => {
-        csv += row.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',') + '\\n';
+        // A leading = + - or @ would run as a formula when the file is opened in Excel.
+        csv += row.map(v => '"' + String(v).replace(/^[=+\\-@\\t\\r]/, "'$&").replace(/"/g, '""') + '"').join(',') + '\\n';
       });
 
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -789,34 +781,21 @@ function renderUnlockedDashboardHtml(records: Array<Record<string, any>>): strin
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  const cookies = parseCookies(req.headers.cookie);
-  const isAuthenticated = verifyOperatorCookie(cookies['zillers_collab_auth'], MASTER_PASSCODE);
+  // Personal details: never cached, never indexed.
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  const isAuthenticated = verifyOperatorCookie(readCookie(req.headers.cookie, 'zillers_collab_auth'), MASTER_PASSCODE);
 
   if (!isAuthenticated) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     return res.status(200).send(renderLockedScreenHtml());
   }
 
-  let records: Array<Record<string, any>> = [];
-  if (!SUPABASE_URL || !SUPABASE_KEY) return res.status(503).json({ error: 'Proposal storage is not configured' });
+  let records: Proposal[];
   try {
-    if (SUPABASE_URL && SUPABASE_KEY) {
-      const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
-        auth: { persistSession: false },
-      });
-      const { data, error } = await supabase
-        .from('collaborations')
-        .select('*')
-        .order('timestamp', { ascending: false });
-
-      if (!error && Array.isArray(data)) {
-        records = data;
-      } else {
-        return res.status(503).json({ error: 'Proposal storage unavailable' });
-      }
-    }
-  } catch (err) {
-    console.error('Proposal storage unavailable');
+    records = await listProposals();
+  } catch (error) {
+    console.error('Proposal storage failed:', error instanceof Error ? error.message : 'unknown error');
     return res.status(503).json({ error: 'Proposal storage unavailable' });
   }
 

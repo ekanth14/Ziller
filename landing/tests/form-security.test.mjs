@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { issueOperatorCookie, verifyOperatorCookie, matchesOperatorPasscode,
-  allowSubmission, validateProposal, sameOrigin, jsonForScript } from '../lib/server/form-security.ts';
+  allowSubmission, validateProposal, sameOrigin, jsonForScript, readCookie, clientAddress } from '../lib/server/form-security.ts';
 
 const valid = () => ({ name: 'Fixture Researcher', email: 'fixture@example.invalid',
   github: 'fixture-user', linkedin: 'fixture-user', message: 'Security regression fixture text.' });
@@ -58,4 +58,22 @@ test('stored proposal text cannot terminate an inline script', () => {
   assert.equal(encoded.includes('<'), false);
   assert.equal(encoded.includes('\u2028'), false);
   assert.deepEqual(JSON.parse(encoded), value);
+});
+
+test('profiles can be typed as a handle, a bare address or a full link', () => {
+  const github = value => validateProposal({ ...valid(), github: value }).github;
+  for (const typed of ['tester', '@tester', 'github.com/tester', 'www.github.com/tester/', 'http://github.com/tester', 'https://github.com/tester?tab=stars']) {
+    assert.match(github(typed), /^https:\/\/(www\.)?github\.com\/tester$/, typed);
+  }
+  for (const typed of ['https://github.com', 'github.com.wrong.invalid/me', 'https://user:pw@github.com/me', 'not a handle']) assert.throws(() => github(typed), typed);
+  assert.equal(validateProposal({ ...valid(), linkedin: 'https://in.linkedin.com/in/tester' }).linkedin, 'https://in.linkedin.com/in/tester');
+  assert.equal(validateProposal({ ...valid(), linkedin: '' }).linkedin, '');
+});
+
+test('cookies are read safely and proxy headers are trusted only behind the host', () => {
+  assert.equal(readCookie('a=1; b=x%3Dy', 'b'), 'x=y');
+  assert.equal(readCookie('b=%E0%A4%A', 'b'), undefined);
+  assert.equal(readCookie(undefined, 'b'), undefined);
+  assert.equal(clientAddress({ 'x-real-ip': '203.0.113.5' }, '127.0.0.1', true), '203.0.113.5');
+  assert.equal(clientAddress({ 'x-real-ip': '203.0.113.5' }, '127.0.0.1', false), '127.0.0.1');
 });

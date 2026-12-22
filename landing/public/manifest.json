@@ -1,20 +1,20 @@
 {
   "name": "ZILLERS Quantitative Trading",
   "short_name": "ZILLERS",
-  "description": "Precision-Engineered Quantitative Crypto Execution & Local Deliberative AI",
+  "description": "Open-source crypto research terminal. Paper trading by default.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#050505",
   "theme_color": "#050505",
   "icons": [
     {
-      "src": "/assets/emblem.png",
+      "src": "/assets/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/assets/z-emblem-large.png",
+      "src": "/assets/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

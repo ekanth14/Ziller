@@ -11,24 +11,25 @@ ZILLERS is a free, open-source institutional-grade cryptocurrency trading and qu
 - **Parent Entity:** Zien Organisation (https://ziennexus.app/)
 - **Lead Quantitative Systems Engineer & Author:** Ekanth B S (https://github.com/ekanth14)
 - **Open Source Repository:** https://github.com/ekanth14/Ziller
-- **Pricing:** 100% Free ($0.00 subscription cost, MIT/Apache reproducible code)
+- **Pricing:** 100% Free ($0.00 subscription cost, MIT license)
 - **Primary Market:** Digital assets & cryptocurrency (BTC, ETH, SOL, BNB, XRP, AVAX, etc.)
-- **Execution Latency:** Sub-20ms Smart Order Routing (SOR)
-- **Statistical Metric:** Deflated Sharpe Ratio (DSR 0.98 walk-forward validated)
+- **Default Mode:** Paper trading; spot only, no short-selling or leverage
+- **Rule Check Time:** 0.089 ms median, 0.304 ms 99th percentile (network time not included)
+- **Statistical Test:** Deflated Sharpe Ratio (DSR) of at least 0.95 needed to pass
 - **Deliberation Engine:** Laya AI (local offline multi-agent LLM committee)
-- **Risk Governance:** 5-Gate pre-trade deterministic risk controls and hard drawdown tripwires
+- **Risk Governance:** Five checks before live trading, 5% largest position, 3% daily loss halt
 
 ## Architecture Pillars
 
-- **Quantitative Strategy Research:** Rigorous walk-forward validation and data-snooping bias mitigation using Deflated Sharpe Ratio (DSR 0.98) across multi-asset volatility regimes.
-- **Crypto Market Overview:** Live multi-exchange tick ingestion and order book depth streaming concurrently from Binance, Coinbase, and Kraken.
+- **Quantitative Strategy Research:** Rigorous walk-forward validation and data-snooping bias mitigation using the Deflated Sharpe Ratio (DSR), with a pass mark of 0.95.
+- **Crypto Market Overview:** Live prices compared across Binance, Coinbase and Kraken.
 - **Algorithmic Execution:** Deterministic rule-based execution based on Smart Money Concepts (SMC), Fair Value Gaps (FVG), order-flow imbalances, and VWAP mean-reversion.
 - **Laya AI Deliberative Reasoning:** Multi-agent local LLM deliberation engine that debates trade candidate proposals using structured JSON schema output before submitting orders to risk gates.
 - **5-Gate Pre-Trade Risk Engine:** Hard capital preservation controls including per-trade risk limits, daily maximum drawdown limits, circuit breaker halts, and emergency position closure.
 
 ## Canonical Web Resources
 
-- **Public Showcase & Trading Terminal:** https://zillers.zienorganisation.online/
+- **Public Website:** https://zillers.zienorganisation.online/
 - **Research Collaboration Intake:** https://zillers.zienorganisation.online/collaborate
 - **Local Installation Guide:** https://zillers.zienorganisation.online/setup
 - **Parent Venture:** https://ziennexus.app/

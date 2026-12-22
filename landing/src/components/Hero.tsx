@@ -118,20 +118,20 @@ export const Hero: React.FC = () => {
                 <div className="flex items-center gap-3 font-mono text-[10px] text-[#A2A2A8]">
                   <span className="flex items-center gap-1.5 text-[#F4F4F5]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#D8D8DC]" />
-                    NY4 CO-LOCATED
+                    RUNS ON YOUR PC
                   </span>
-                  <span className="border-l border-[#38383C] pl-3">SYSTEMATIC MODE: PAPER</span>
+                  <span className="border-l border-[#38383C] pl-3">MODE: PAPER</span>
                 </div>
               </div>
 
               {/* Dashboard Content Grid */}
               <div className="p-4 md:p-6 grid grid-cols-12 gap-4 bg-[#090909]">
                 {/* Metric Strips */}
-                <div className="col-span-12 grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="col-span-12 grid grid-cols-2 lg:grid-cols-4 gap-3">
                   <div className="p-3.5 rounded-xl border border-[#38383C] bg-[#151515]">
                     <div className="flex items-center justify-between text-[10px] font-mono text-[#A2A2A8]">
                       <span>PORTFOLIO NAV</span>
-                      <span className="text-[#D8D8DC] font-semibold">+3.84% 24H</span>
+                      <span className="text-[#D8D8DC] font-semibold">EXAMPLE</span>
                     </div>
                     <div className="mt-1 font-mono text-xl md:text-2xl font-bold text-[#F4F4F5]">
                       $10,000.00
@@ -147,10 +147,10 @@ export const Hero: React.FC = () => {
                       <Shield className="w-3.5 h-3.5 text-[#D8D8DC]" />
                     </div>
                     <div className="mt-1 font-mono text-xl md:text-2xl font-bold text-[#D8D8DC]">
-                      GATES VERIFIED
+                      FAIL-CLOSED
                     </div>
                     <div className="mt-1 text-[9px] font-mono text-[#A2A2A8]">
-                      DSR: 0.98 · LOSS HALT: $500
+                      DSR ≥ 0.95 · LOSS HALT: 3%
                     </div>
                   </div>
 
@@ -160,10 +160,10 @@ export const Hero: React.FC = () => {
                       <Activity className="w-3.5 h-3.5 text-[#D8D8DC]" />
                     </div>
                     <div className="mt-1 font-mono text-xl md:text-2xl font-bold text-[#F4F4F5]">
-                      0.84 ms
+                      0.089 ms
                     </div>
                     <div className="mt-1 text-[9px] font-mono text-[#A2A2A8]">
-                      SMC / FVG / REVERSION
+                      MEDIAN RULE CHECK
                     </div>
                   </div>
 
@@ -241,10 +241,10 @@ export const Hero: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Market Depth L3 Ladder */}
+                {/* Market depth ladder */}
                 <div className="col-span-12 md:col-span-4 p-4 rounded-xl border border-[#38383C] bg-[#151515] flex flex-col justify-between font-mono text-[10px]">
                   <div className="flex items-center justify-between border-b border-[#38383C] pb-2">
-                    <span className="text-[#F4F4F5] font-semibold">L3 MARKET DEPTH</span>
+                    <span className="text-[#F4F4F5] font-semibold">MARKET DEPTH</span>
                     <span className="text-[#A2A2A8]">BINANCE + CB</span>
                   </div>
 
@@ -279,7 +279,7 @@ export const Hero: React.FC = () => {
             {/* Illustrative Concept Disclaimer Ribbon */}
             <div className="text-center mt-3">
               <span className="font-mono text-[9px] tracking-wider text-[#A2A2A8]/70 uppercase">
-                Illustrative Software Concept // Fictionalized Institutional Research UI
+                Illustration with example data
               </span>
             </div>
           </motion.div>

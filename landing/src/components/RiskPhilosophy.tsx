@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
+import { GATES } from '../lib/gates';
 import { ShieldCheck, AlertTriangle, Scale, CheckCircle2 } from 'lucide-react';
 
 export const RiskPhilosophy: React.FC = () => {
@@ -63,26 +64,12 @@ export const RiskPhilosophy: React.FC = () => {
                 Live order execution cannot be unlocked by simply flipping a switch. The system enforces an automated fail-closed governance checklist:
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono text-[#D8D8DC]">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#D8D8DC] shrink-0" />
-                  <span>Gate 1: Re-authenticated Operator Password</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#D8D8DC] shrink-0" />
-                  <span>Gate 2: Explicit Single-Token Confirmation</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#D8D8DC] shrink-0" />
-                  <span>Gate 3: 28+ Paper Days & 100+ Trades</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#D8D8DC] shrink-0" />
-                  <span>Gate 4: Indian VDA Tax/GST Cost Hurdle</span>
-                </div>
-                <div className="flex items-center gap-2 col-span-full">
-                  <CheckCircle2 className="w-4 h-4 text-[#D8D8DC] shrink-0" />
-                  <span>Gate 5: Deflated Sharpe Ratio (DSR) &gt; 0.95 Threshold</span>
-                </div>
+                {GATES.map((gate, i) => (
+                  <div key={gate.name} className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-[#D8D8DC] shrink-0" />
+                    <span>Gate {i + 1}: {gate.rule}</span>
+                  </div>
+                ))}
               </div>
             </div>
           </motion.div>

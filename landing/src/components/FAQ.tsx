@@ -13,7 +13,7 @@ const FAQS: FAQItem[] = [
       <p>
         ZILLERS is a precision-engineered quantitative cryptocurrency execution platform and deliberative AI architecture.
         It shifts trading away from discretionary emotional guesswork into mathematically validated, deterministic algorithmic
-        rulebooks, Smart Money Concepts (SMC), Fair Value Gaps (FVG), and sub-20ms Smart Order Routing (SOR).
+        rulebooks built on Smart Money Concepts (SMC) and Fair Value Gaps (FVG). It trades on paper by default.
       </p>
     ),
   },
@@ -65,8 +65,8 @@ const FAQS: FAQItem[] = [
     question: 'How does ZILLERS validate quantitative trading strategies?',
     answer: (
       <p>
-        ZILLERS controls for data-snooping bias across multiple trial iterations using the Deflated Sharpe Ratio (DSR 0.98),
-        walk-forward optimization, and combinatorial cross-validation across volatile digital asset market regimes.
+        ZILLERS uses the Deflated Sharpe Ratio (DSR), which marks a result down for every variant that was tried, together with
+        walk-forward testing and realistic costs. A strategy needs a DSR of at least 0.95 to pass.
       </p>
     ),
   },
@@ -74,7 +74,7 @@ const FAQS: FAQItem[] = [
     question: 'What is Laya AI and how does it make trade decisions?',
     answer: (
       <p>
-        Laya AI is an offline, local multi-agent deliberation committee powered by lightweight local LLMs. It analyzes
+        Laya AI is a local review step that runs language models on your own computer through Ollama. It analyzes
         quantitative trade candidate proposals, tests counter-theses, and enforces strict JSON schema validation before
         submitting any order to the deterministic 5-gate pre-trade risk engine.
       </p>
@@ -85,7 +85,7 @@ const FAQS: FAQItem[] = [
     answer: (
       <p>
         Researchers, quantitative analysts, and infrastructure engineers can submit collaboration proposals directly via the{' '}
-        <a href="#collaborate" className="font-bold text-white hover:text-[#D8D8DC] transition-colors">
+        <a href="/#collaborate" className="font-bold text-white hover:text-[#D8D8DC] transition-colors">
           Collaborate Section
         </a>{' '}
         or at{' '}
@@ -123,15 +123,12 @@ export const FAQ: React.FC = () => {
         </div>
 
         {/* Semantic FAQ Accordion List */}
-        <div className="space-y-3" itemScope itemType="https://schema.org/FAQPage">
+        <div className="space-y-3">
           {FAQS.map((faq, idx) => {
             const isOpen = openIndex === idx;
             return (
               <div
                 key={idx}
-                itemScope
-                itemProp="mainEntity"
-                itemType="https://schema.org/Question"
                 className="rounded-2xl bg-[#0B0B0D] border border-[#222226] hover:border-[#38383C] transition-colors overflow-hidden"
               >
                 <button
@@ -140,7 +137,7 @@ export const FAQ: React.FC = () => {
                   className="w-full p-5 sm:p-6 text-left flex items-center justify-between gap-4 focus:outline-none"
                   aria-expanded={isOpen}
                 >
-                  <span itemProp="name" className="text-sm sm:text-base font-semibold text-white">
+                  <span className="text-sm sm:text-base font-semibold text-white">
                     {faq.question}
                   </span>
                   <div
@@ -154,12 +151,9 @@ export const FAQ: React.FC = () => {
 
                 {isOpen && (
                   <div
-                    itemScope
-                    itemProp="acceptedAnswer"
-                    itemType="https://schema.org/Answer"
                     className="px-5 pb-5 sm:px-6 sm:pb-6 text-xs sm:text-sm text-[#A2A2A8] leading-relaxed border-t border-[#18181B] pt-4"
                   >
-                    <div itemProp="text">{faq.answer}</div>
+                    <div>{faq.answer}</div>
                   </div>
                 )}
               </div>

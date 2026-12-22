@@ -2,7 +2,7 @@ import React from 'react';
 import { ExternalLink } from 'lucide-react';
 import { motion } from 'framer-motion';
 import zillersEmblem from '../assets/emblem.png';
-import zienEmblem from '../assets/zien-emblem.png';
+import zienEmblem from '../assets/zien-emblem.webp';
 
 export const ZienOrganisation: React.FC = () => {
   return (
@@ -45,6 +45,7 @@ export const ZienOrganisation: React.FC = () => {
             <img
               src={zienEmblem}
               alt="Zien Organisation"
+              loading="lazy"
               className="w-full h-full object-contain filter drop-shadow-[0_4px_12px_rgba(229,192,123,0.3)] group-hover/crest:drop-shadow-[0_4px_16px_rgba(229,192,123,0.6)] transition-all"
             />
             <span className="sr-only">Visit Zien Organisation</span>
