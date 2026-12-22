@@ -6,7 +6,8 @@ This release adds the **Flow** page: order flow, funding across exchanges, and a
 
 - **Who moves the price:** spot buying against perpetual buying and open interest, with the record of each pattern.
 - **Funding across five exchanges:** Binance, Bybit, OKX, Bitget and Hyperliquid, after real order-book costs. Paper carry trades let you try a pair with simulated money.
-- **Liquidation map, order blocks and market profile:** each is compared with chance.
+- **Liquidation map and order blocks:** each is compared with chance on the coin you look at.
+- **Market profile:** the prices where most trading took place.
 - **Large orders:** watches the live book and reports which big orders traded and which were pulled away.
 - **AI check and loss review:** the AI's win probabilities against real results, and the costliest losses with their cause.
 - **Delisting check:** stops the fleet from buying a coin Binance is about to remove from spot. Your own manual trades are not blocked. `ZILLERS_DELISTING_FILTER=0` turns it off.

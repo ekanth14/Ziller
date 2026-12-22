@@ -53,7 +53,8 @@
 - **Funding across five exchanges.** Compares Binance, Bybit, OKX, Bitget and Hyperliquid after real order-book costs, with paper carry trades to try it.
 - **Correct funding rates.** Uses each contract's own interval. Before, every contract was read as 8-hourly, so the yearly rate of 4-hour contracts showed as half.
 - **Delisting check.** Stops the fleet from buying a coin Binance is about to remove from the spot market. Your own manual trades are not blocked.
-- **Liquidation map, order blocks and market profile.** Each says how it compares with chance. So far none of them predicted prices, so they are information only.
+- **Liquidation map and order blocks.** Each is compared with chance on the coin you look at. In our tests neither predicted prices, so they are information only.
+- **Market profile.** Shows the prices where most trading took place.
 - **Large orders.** Watches the live book for a minute and reports which big orders traded and which were pulled away.
 - **AI check and loss review.** Compares the AI's win probabilities with real results, and lists the costliest losses with their cause.
 - **Trading loop monitor.** Warns when something delays the checks on stops.
@@ -268,7 +269,7 @@ For TESTNET, the testnet account is a critical check too.
 
 ### Order flow and funding
 
-These panels are on the **Flow** page. They inform you and never open a trade. Each one shows how it did against chance.
+These panels are on the **Flow** page. They inform you and never open a trade. The flow patterns, the liquidation map, the order blocks and the AI check show how they did against chance.
 
 | Feature | What it does |
 | :--- | :--- |
