@@ -23,6 +23,15 @@
 </p>
 
 <p align="center">
+  <a href="#how-it-works">Flow charts</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#screens">Screens</a> ·
+  <a href="#risk-rules">Risk rules</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#settings">Settings</a>
+</p>
+
+<p align="center">
   Built by <a href="https://github.com/ekanth14">Ekanth B S</a> under <a href="https://ziennexus.app/">Zien Organisation</a>
 </p>
 
@@ -34,9 +43,254 @@
 
 - **Reads the market.** Live prices and candles from Binance, with the main coins checked against Coinbase and Kraken. If a feed goes stale, the screen says so instead of showing an old number.
 - **Finds and tests ideas.** A scanner ranks every Binance USDT pair, and the Strategy Lab backtests 91 strategies with fees, out-of-sample splits and corrections for luck.
-- **Trades automatically.** A fleet of small bots turns signals into trades. Every trade has to pass an AI debate and fixed risk rules first.
-- **Learns only to be more careful.** Each hour it replays its past decisions and finds the situations that lost money. It then avoids or shrinks those trades. It never adds or enlarges one.
+- **Trades automatically.** A fleet of small bots turns signals into trades. Each one has to pass an AI debate and fixed risk rules first.
+- **Learns from its own decisions.** Every hour it replays past decisions and blocks or shrinks the kinds of trades that lost money. A strategy can only grow after it has proven itself on at least 30 closed trades.
 - **Stops when something is wrong.** A durable emergency halt stays on across restarts until the admin clears it.
+
+### New in December 2026
+
+- **Version 1.0.0** as a Windows app, an npm package and a Docker image.
+- **Desktop app** that opens ZILLERS in its own window and restarts the dashboard after a crash.
+- **Flow page** that shows whether spot buyers or leverage move the price, and compares funding across five exchanges.
+- **Delisting check** that blocks new buys of a coin Binance is about to remove.
+- **Learning agent** that learns from every decision, taken or blocked, and drops lessons that stop being true.
+- **Model router** that tries free cloud models first, if you add a key, and falls back to local Ollama.
+- **Rust core** for the slow parts of the strategy search.
+- **Testnet price check** that skips a coin when its testnet price is too far from the real one.
+- **Entry watchdog** that says why no trades are happening.
+- **Daily verified backup** of the trading records.
+
+Everything else is in the [change log](CHANGES.md).
+
+## How it works
+
+Dashed lines are feedback or control. Green means a trade can go ahead, red means it stops.
+
+### The whole system
+
+```mermaid
+flowchart TB
+    subgraph data [Live data]
+        BIN[Binance candles<br/>and order books]
+        CTX[News, funding,<br/>market caps, macro dates]
+    end
+    subgraph research [Research]
+        SCAN[Scanner<br/>ranks every USDT pair]
+        LAB[Strategy Lab<br/>91 strategies]
+    end
+    subgraph fleet [Trading fleet]
+        SIG[Signals] --> DEB[AI debate]
+        DEB --> RISK[Risk rules]
+        RISK --> EXE[Execution<br/>paper or testnet]
+    end
+    JRN[(Journal)]
+    LEARN[Learning agent]
+    UI[Dashboard and alerts]
+    HALT[Emergency halt]
+
+    BIN --> SCAN & LAB & SIG
+    CTX --> DEB
+    SCAN -->|coins to trade| SIG
+    LAB -->|strategies that passed| SIG
+    EXE --> JRN
+    JRN --> UI
+    JRN --> LEARN
+    LEARN -.->|block, shrink or resize| RISK
+    HALT -.->|stops| fleet
+
+    classDef go fill:#0f3d2e,stroke:#2ee6a6,color:#eafff6
+    classDef stop fill:#4a1717,stroke:#ff7b7b,color:#fff1f1
+    class EXE go
+    class HALT stop
+```
+
+### One trade, from signal to exit
+
+```mermaid
+flowchart TD
+    A[A candle closes] --> B{{Buy signal from the trend<br/>bot or a promoted<br/>Lab strategy?}}
+    B -->|no| W[Wait for the next candle]
+    B -->|yes| C[Set entry, stop, target<br/>and time limit]
+    C --> D{{Quick checks: coin held,<br/>loss limits, funding,<br/>testnet price}}
+    D -->|fail| X[No trade.<br/>The reason is saved]
+    D -->|pass| E{{AI debate: bull, bear<br/>and risk views, plus news<br/>and market analysts}}
+    E -->|reject, veto, timeout<br/>or unclear answer| X
+    E -->|approve| F{{Risk rules and<br/>learned lessons}}
+    F -->|veto| X
+    F -->|approve| G[Size the trade:<br/>caps, then cuts for risk]
+    G --> H[Buy on paper or testnet]
+    H --> I{{Which comes first?}}
+    I --> S[Stop]
+    I --> T[Target]
+    I --> L[Time limit<br/>4 hours by default]
+    S & T & L --> K[Position closed,<br/>journal and alerts updated]
+
+    classDef go fill:#0f3d2e,stroke:#2ee6a6,color:#eafff6
+    classDef stop fill:#4a1717,stroke:#ff7b7b,color:#fff1f1
+    class H go
+    class X stop
+```
+
+- **The AI can say no, but it cannot create or size a trade.**
+- **No looking ahead.** Backtests and the desk's paper book decide on closed candles and fill at the next open.
+- **Spot only.** No short selling and no leverage.
+- **Two exceptions to the debate.** A manual trade by the admin skips it, but not the risk rules. The optional paper test mode ignores its verdict and lifts most limits, so that strategies can be measured. It works only with paper money and is off by default.
+
+### Which AI model answers
+
+```mermaid
+flowchart LR
+    Q[Debate question] --> A{{Free cloud model with<br/>a key and budget left?}}
+    A -->|yes| B[Ask it]
+    A -->|no| D[Ask local Ollama]
+    B -->|clear answer| V[Approve or reject]
+    B -->|error or limit reached| A
+    D -->|clear answer| V
+    B & D -->|unclear or too late| R[Counts as reject]
+
+    classDef stop fill:#4a1717,stroke:#ff7b7b,color:#fff1f1
+    class R stop
+```
+
+Without any cloud key, every question goes to Ollama on your own computer.
+
+### How a strategy earns the right to trade
+
+```mermaid
+flowchart TD
+    R[New ideas from papers<br/>and code, every 3 days] --> G2{{Passes the gate on<br/>at least 2 markets?}}
+    G2 -->|no| N2[Dropped]
+    G2 -->|yes| A
+    A[Strategy Lab<br/>91 built-in strategies<br/>plus discovered ones] --> G{{Passes the gate on this<br/>coin and candle interval?}}
+    G -->|no| N[Stays in the Lab]
+    G -->|yes| P[Promoted:<br/>the fleet may trade it]
+    P -.->|tested again every day| G
+    P --> F[Same debate and risk rules<br/>as every other trade]
+
+    classDef go fill:#0f3d2e,stroke:#2ee6a6,color:#eafff6
+    classDef stop fill:#4a1717,stroke:#ff7b7b,color:#fff1f1
+    class P go
+    class N,N2 stop
+```
+
+The gate asks for at least 100 out-of-sample trades, a profit after fees, less than a 5% chance that the result is luck (deflated Sharpe) and less than a 30% chance of overfitting (PBO). It is normal for none to pass. Then only the trend bot and your TradingView alerts bring trade ideas. The quant bot's signals are recorded but not traded unless you set `ZILLERS_QUANT_TRADES=1`.
+
+### How it learns
+
+```mermaid
+flowchart TD
+    A[Every decision,<br/>taken or blocked] --> B[Replay it on the<br/>1-minute candles that<br/>followed, with fees]
+    B --> C{{Which situations<br/>lost money?}}
+    C -->|strong evidence| D[Block them]
+    C -->|early evidence| E[Halve the size]
+    C -->|no longer true| F[Drop the lesson]
+    T[Closed trades<br/>of each strategy] --> U{{Does it make money<br/>after fees?}}
+    U -->|proven| V[Allow larger trades]
+    U -->|losing| W[Halve the size]
+    U -->|losing with 95% confidence| Y[Switch it off]
+    D & E & F & V & W & Y --> R[Next trade's risk rules]
+    R -.-> A
+
+    classDef go fill:#0f3d2e,stroke:#2ee6a6,color:#eafff6
+    classDef stop fill:#4a1717,stroke:#ff7b7b,color:#fff1f1
+    class V go
+    class D,Y stop
+```
+
+This runs every hour. On testnet, a blocking lesson halves the trade instead, unless you change that. Details are in the [learning agent guide](docs/LEARNING_AGENT.md).
+
+### Starting and stopping
+
+```mermaid
+flowchart TD
+    S[START ALL] --> T[Test safety, data,<br/>models and bots]
+    T --> C{{Critical checks pass?<br/>Kill switch, risk governor,<br/>Binance, Ollama,<br/>debate model}}
+    C -->|no| N[Fleet does not start.<br/>The report says why]
+    C -->|yes| F[Fleet is trading]
+    F --> P{{Kill switch, unclear<br/>exchange order or<br/>lost supervisor?}}
+    P -->|no| F
+    P -->|yes| H[Emergency halt:<br/>no new trades, even<br/>after a restart]
+    H --> R[Admin presses RESUME<br/>with the password, on<br/>the same computer]
+    R -->|if the fleet stopped| S
+    R -->|if it is still running| F
+
+    classDef go fill:#0f3d2e,stroke:#2ee6a6,color:#eafff6
+    classDef stop fill:#4a1717,stroke:#ff7b7b,color:#fff1f1
+    class F go
+    class N,H stop
+```
+
+For TESTNET, the testnet account is a critical check too.
+
+## Features
+
+### Research and testing
+
+| Feature | What it does |
+| :--- | :--- |
+| **Strategy Lab** | Backtests 91 strategies on real candles against buy and hold, with fees and in-sample and out-of-sample results |
+| **Strategy verdict** | Tests one strategy against its opposite, random timing and shifted candles, then on future candles nobody has seen |
+| **Client trade audit** | Judges a strategy from a CSV of its trades, without knowing its rules |
+| **Robustness tools** | Look-ahead check, parameter map, walk-forward, minute-level replay and a cross-check in QuantConnect LEAN |
+| **Strategy discovery** | Reads summaries of new papers and code, turns them into rules with the local model and tests them |
+| **Factor tools** | Measures price factors, and an agent proposes and tests new ones |
+| **Forecast scoreboard** | Compares Chronos, TimesFM and Kronos every night on the same coins |
+| **Portfolio Lab and rotation** | Backtests coin mixes with rebalancing, and momentum rotation across coins |
+| **Order flow and arbitrage** | Footprint bars, microstructure measures and a price-gap scanner. Research only |
+| **Research engines** | VectorBT, NautilusTrader, HftBacktest and TensorTrade, each in its own environment. [Setup](docs/ENGINES.md) |
+
+### Trading
+
+| Feature | What it does |
+| :--- | :--- |
+| **Scanner and autopilot** | Ranks coins and rescans every 4 hours. The autopilot changes the fleet's coins only when no position is open |
+| **Your coin list** | Pin coins to always trade. BTC, ETH and SOL are left out by default |
+| **Meme coins** | The most-traded ones join at half size. Can be switched off |
+| **Realistic paper fills** | Uses the live bid, ask and order book, and refuses wide spreads |
+| **Manual trades** | The admin can buy, close, move a paper position's stop or target, and pause new trades |
+| **Grid and DCA bots** | Paper bots on real 1-minute candles |
+| **Strategy controllers** | An on/off switch, budget and coin list for each strategy |
+| **TradingView alerts** | An alert becomes a trade idea that goes through the same checks |
+
+### Order flow and funding
+
+These panels are on the **Flow** page. They inform you and never open a trade. Each one shows how it did against chance.
+
+| Feature | What it does |
+| :--- | :--- |
+| **Who moves the price** | Compares spot buying, perpetual buying and open interest, and names the pattern |
+| **Funding between exchanges** | Finds coins that pay different funding on Binance, Bybit, OKX, Bitget and Hyperliquid, after real order-book costs |
+| **Paper carry trades** | Buys one side and sells the other with simulated money, and warns before a side would be liquidated |
+| **Liquidation map** | Estimates where leveraged traders would be forced out |
+| **Order blocks and market profile** | Draws zones that never move afterwards, and the prices where most trading took place |
+| **Large orders** | Watches the live book and reports whether big orders traded or were pulled away |
+| **AI check and loss review** | Compares the AI's probabilities with real results, and lists the costliest losses with their cause |
+
+[What was measured](docs/FLOW_AND_DERIVATIVES.md)
+
+### Safety and reporting
+
+| Feature | What it does |
+| :--- | :--- |
+| **Kill switch** | Stops the fleet and its AI models. The owner can also halt trading from Telegram |
+| **Protections** | Waits after each exit, and pauses trading after repeated stops or losses |
+| **Delisting check** | Reads Binance's notices and blocks new buys of a coin that is about to leave the spot market |
+| **Trading loop monitor** | Shows on the Live page if anything delays the checks on stops, and sends an alert |
+| **Fund-size profile** | Fits the number and size of positions to the account and to each coin's volume |
+| **Entry watchdog** | Explains why trades are not happening and sends an alert when a fault blocks them |
+| **P&L page** | Results by coin, hour, weekday and exit reason, plus why trades were blocked |
+| **Portfolio risk and markouts** | Shows where the risk sits and whether entries were well timed |
+| **India tax view** | Estimates tax on closed paper trades |
+| **Alerts** | Trades, halts and price levels on Telegram or [ntfy](https://ntfy.sh) |
+
+### Ways to use it
+
+| Feature | What it does |
+| :--- | :--- |
+| **Dashboard** | Nine pages in the browser, in IST or UTC and in rupees or dollars |
+| **Desktop app** | The same dashboard in its own Windows window |
+| **AI assistants** | A read-only MCP server lets Claude and other assistants read your results. It cannot trade. Start it with `python -m cryptoscope.mcp` |
+| **Terminal view** | A read-only version for the command line. Install `requirements-research.txt`, then run `python -m cryptoscope.tui --url http://127.0.0.1:8900` |
 
 ## Screens
 
@@ -54,6 +308,12 @@ Every Binance USDT pair, ranked, with the reason each coin was picked or rejecte
 
 ![Scanner: ranked coins and a table of all USDT pairs with their status](docs/images/screen-scanner.webp)
 
+### Flow
+
+Price, order flow and open interest for one coin, and an estimate of where leveraged traders would be forced out. Captured on 23 December 2026.
+
+![Flow: price, spot and perpetual order flow, open interest by exchange and the estimated liquidation map](docs/images/screen-flow.webp)
+
 ### Markets
 
 CME futures positioning, the US macro calendar, the Treasury yield curve, the dollar and coin rotation. This page is background only and does not trigger trades.
@@ -68,37 +328,22 @@ START ALL tests every part before the bots start and reports what failed. Here o
 
 There are also **Live** (open trades and the bots' work), **Bots** (grid and DCA paper bots, per-strategy budgets) and **P&L** pages.
 
-## How a trade is decided
-
-```mermaid
-flowchart LR
-    A[Live candles] --> B[Signals<br/>trend, quant, promoted Lab strategies]
-    B --> C[Strategy<br/>entry, stop, target]
-    C --> D[AI debate<br/>bull, bear, risk]
-    D --> E[Risk rules<br/>fixed limits]
-    E --> F[Execution<br/>paper or testnet]
-    F --> G[Journal<br/>and alerts]
-    G -. lessons can only block or shrink .-> E
-```
-
-- **The AI can say no, but it cannot create or size a trade.** A timeout or an unclear answer counts as no.
-- **No looking ahead.** Backtests and the desk's paper book decide on closed candles and fill at the next open.
-- **Spot only.** No short selling and no leverage.
-
-### Risk rules
+## Risk rules
 
 | Rule | Default |
 | :--- | :--- |
-| Largest single order | 5% of the account |
+| Largest single order | 5% of the account. Up to twice that for a strategy with a proven profit on 30 or more closed trades |
 | Largest holding in one coin | 15% of the account |
-| Open positions | 3 |
+| Open positions | 3, one per coin |
+| New positions per day | 12 |
 | Risk per trade | 0.5% of the account |
-| Daily loss limit | 3% |
-| Drawdown limit | 10% |
-| Correlation with open positions | at most 0.85 |
-| Coin's 24-hour volume | at least $100,000 |
+| Loss if every open stop is hit at once | 2% of the account |
+| Daily loss limit | 3%, then no new trades until the next day (UTC) |
+| Drawdown limit | 10%, then no new trades |
+| Correlation with open positions | at most 0.85. Known only for BTC, ETH and SOL, so it does not cover other coins |
+| Coins the scanner may pick | at least $10 million traded in 24 hours, a spread of at most 0.15%, and $5,000 of orders near the price |
 
-The fund-size profile and learned lessons work on top of these. They can only block or shrink a trade, with one exception: for a very small account, the order limit is raised just enough to meet Binance's minimum order.
+Learned lessons and the fund-size profile work on top of these and can only block or shrink a trade. Two things can raise the order limit: a strategy with a proven profit, as shown above, and a very small account, whose limit rises just enough to meet Binance's minimum order.
 
 On testnet, a coin is also skipped when its testnet price is too far from the real price, because the stop and target would no longer fit.
 
@@ -178,11 +423,17 @@ Set these in `.env`.
 | `TRUST_PROXY` | `false` | Set to `true` only behind a proxy you trust |
 | `BINANCE_TESTNET_API_KEY`, `BINANCE_TESTNET_API_SECRET` | none | Needed for TESTNET |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `TELEGRAM_OWNER_USER_ID` | none | Alerts on Telegram. Set all three or none |
+| `NTFY_TOPIC` | none | Alerts through ntfy. Anyone who knows the topic can read them, so choose a long random one |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Address of Ollama |
 | `OLLAMA_MODEL` | `qwen3:8b` | Local model |
 | `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `CEREBRAS_API_KEY`, `NVIDIA_API_KEY`, `MISTRAL_API_KEY` | none | Optional free cloud models, tried before Ollama. See the [router guide](docs/LLM_ROUTER.md) |
+| `ZILLERS_EXCLUDE_SYMBOLS` | BTC, ETH, SOL | Coins the fleet never trades. `none` allows all |
+| `ZILLERS_TRADE_PROFILE` | `SCALP` | `SCALP` aims for 0.5–1% within 4 hours. `SWING` aims for twice the stop within 12 hours |
+| `ZILLERS_MAX_TRADES_PER_DAY` | `12` | New positions per day |
+| `ZILLERS_EDGE_MAX_ORDER_PCT` | `0.33` | Ceiling for the larger orders of a strategy with a proven profit, as a share of the account. They also never exceed twice the normal limit. `0.05` keeps every order at the normal limit |
 | `ZILLERS_LESSONS` | `1` | `0` turns learned lessons off |
 | `ZILLERS_TESTNET_LESSON_SHRINK` | `1` | On testnet a lesson halves a trade. `0` makes it block the trade |
+| `ZILLERS_DELISTING_FILTER` | `1` | `0` turns the delisting check off |
 | `ZILLERS_MACRO_BLACKOUT` | off | `1` pauses new trades around major US data releases |
 
 The 3% daily loss and 10% drawdown limits are fixed in the code and cannot be changed here. Set the port with `--port`.
@@ -209,7 +460,7 @@ The native parts are optional. Build them with `python rust/build.py` and `pytho
 .venv\Scripts\python -m pytest -q
 ```
 
-There are 1,393 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
+There are 1,463 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
 
 ## Documentation
 
@@ -217,6 +468,7 @@ There are 1,393 tests. One of them scans your local reports and logs for pieces 
 | :--- | :--- |
 | [Algorithms and decisions](docs/ALGORITHMS_AND_DECISION_ARCHITECTURE.md) | Every formula, strategy and risk rule |
 | [Runbook](docs/RUNBOOK.md) | Daily operation, backups and restore |
+| [Flow and funding](docs/FLOW_AND_DERIVATIVES.md) | The Flow page, what was measured, and what was left out |
 | [Learning agent](docs/LEARNING_AGENT.md) | How lessons are learned and dropped |
 | [Model router](docs/LLM_ROUTER.md) | Free cloud models and local Ollama |
 | [Research engines](docs/ENGINES.md) | VectorBT, NautilusTrader, HftBacktest and others |

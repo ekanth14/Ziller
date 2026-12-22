@@ -9,10 +9,10 @@ Adding a strategy never deploys it: every Lab candidate must pass the bias check
 | Category | Total | Existing | Added | Not here |
 |---|---|---|---|---|
 | Algorithms | 70 | 37 | 29 | 4 |
-| Strategies | 107 | 43 | 55 | 9 |
+| Strategies | 107 | 43 | 56 | 8 |
 | Formulas | 55 | 34 | 21 | 0 |
-| HFT techniques & requirements | 59 | 14 | 21 | 24 |
-| Quant analytics | 70 | 23 | 47 | 0 |
+| HFT techniques & requirements | 59 | 14 | 22 | 23 |
+| Quant analytics | 73 | 23 | 50 | 0 |
 
 ## Algorithms (70)
 
@@ -189,14 +189,14 @@ Adding a strategy never deploys it: every Lab candidate must pass the bias check
 | 94 | DCA bot | fixed-amount buys on a schedule | common retail strategy | existing | cryptoscope/desk/paperbots.py |
 | 95 | Pairs trading (cointegrated coins) | trade the z-score of a cointegrated spread | Gatev, Goetzmann & Rouwenhorst 2006 | existing | cryptoscope/quant/stat_arb.py (analysis; a spot-only account cannot short the leg) |
 | 96 | Meta-labeled primary strategy | take only entries the ML filter approves | López de Prado 2018 | existing | core/quant/meta_ml.py |
-| 97 | Funding-rate carry | long spot / short perpetual to earn funding | 151 Trading Strategies sec. 18 | no | needs a perpetual-futures short; ZILLERS trades spot only |
+| 97 | Funding-rate carry | long spot / short perpetual to earn funding | 151 Trading Strategies sec. 18 | added | cryptoscope/derivatives/funding.py + carry.py: five-exchange board after order-book costs, paper trades only; real trading stays spot |
 | 98 | Cash-and-carry basis | long spot, short dated future | 151 Trading Strategies | no | needs futures |
 | 99 | Triangular arbitrage | BTC->ETH->USDT->BTC price loop | standard | no | 3 taker fees (0.30 %) exceed the loop's typical mispricing; latency 200 ms |
 | 100 | Cross-exchange arbitrage | buy cheap venue, sell dear venue | standard | no | transfer times and fees; latency rank decides (BIS WP 955) |
 | 101 | Passive market making | quote both sides, earn the spread | Avellaneda & Stoikov 2008 | no | 1-tick spreads vs 0.10 % maker fee: measured in the Lab's microstructure panel |
 | 102 | Short-selling momentum crash hedge | short losers | Daniel & Moskowitz 2016 | no | spot only, no shorting |
 | 103 | Volatility risk premium (options) | sell implied over realised volatility | 151 Trading Strategies | no | no options trading |
-| 104 | Liquidation-cascade fade | buy after forced liquidations | crypto practice | no | needs futures liquidation feed; not available on spot API |
+| 104 | Liquidation-cascade fade | buy after forced liquidations | crypto practice | no | liquidation levels are estimated on the Flow page (derivatives/liquidity.py); on ETH, PEPE and STRK the price was not drawn to them more than chance |
 | 105 | News / sentiment event trading | trade on headline sentiment | various | no | headline latency is seconds-to-minutes behind; no edge after fees measured here |
 | 106 | TradingView alert signals | webhook alert -> trade idea that still goes through debate, analysts, controller and risk | TradingView webhook bots | added | cryptoscope/desk/tradingview.py |
 | 107 | ML-ranked rotation | rotation picking the top coins by the Qlib-style ranker instead of momentum | Microsoft Qlib | added | cryptoscope/desk/rotation.py (selection 'ml') |
@@ -278,7 +278,7 @@ Adding a strategy never deploys it: every Lab candidate must pass the bias check
 | 11 | Tick-size / penny-jumping | improve the best price by one tick | standard | no | cannot be first in queue at 200 ms |
 | 12 | Iceberg / hidden order detection | refills at one price beyond displayed size | practice | no | needs continuous L2 + trade stream; research only |
 | 13 | Momentum ignition (detection) | manipulative aggressive bursts | SEC / SEBI enforcement | no | market abuse: only ever detected, never done |
-| 14 | Spoofing / layering (detection) | orders placed to be cancelled | Dodd-Frank s.747; SEBI PFUTP | no | illegal; listed for surveillance awareness only |
+| 14 | Spoofing / layering (detection) | orders placed to be cancelled | Dodd-Frank s.747; SEBI PFUTP | added | cryptoscope/derivatives/walls.py: what became of large orders once the price reached them; detection only, doing it is illegal |
 | 15 | Quote stuffing (detection) | message floods to slow others | Egginton, Van Ness & Van Ness 2016 | no | market abuse; not applicable |
 | 16 | Smart order routing | split an order across venues by price and depth | standard | no | single venue (Binance) |
 | 17 | Optimal execution (Almgren-Chriss) | trade-off of impact cost and price risk | Almgren & Chriss 2001 | added | cryptoscope/quant/microstructure.py |
@@ -325,7 +325,7 @@ Adding a strategy never deploys it: every Lab candidate must pass the bias check
 | 58 | Markouts (adverse selection) | price 1 / 5 / 15 / 60 min after every entry fill, mean, t-stat, per coin, verdict | Jane Street: adverse selection | added | cryptoscope/desk/markouts.py (P&L MRK) |
 | 59 | Lead-lag cross-correlation | corr(BTC return k bars earlier, coin return) for k = -5..5, 5 % and Bonferroni bars | Jane Street: information propagation | added | cryptoscope/desk/lead_lag.py (Markets LL) |
 
-## Quant analytics (70)
+## Quant analytics (73)
 
 | # | Name | Formula / idea | Source | Status | Where / why not |
 |---|---|---|---|---|---|
@@ -361,7 +361,7 @@ Adding a strategy never deploys it: every Lab candidate must pass the bias check
 | 30 | Bias check (lookahead / startup) | truncation and late-start tests | freqtrade | added | cryptoscope/desk/bias_check.py |
 | 31 | Parameter robustness map | Sharpe surface, plateau, DSR of best cell | backtesting.py; vectorbt | added | cryptoscope/desk/param_map.py |
 | 32 | LEAN cross-check | independent engine, trade by trade | QuantConnect LEAN | added | cryptoscope/desk/lean_crosscheck.py |
-| 33 | Permutation p-value, sequential stopping | timing vs random exposure | White 2000; Besag & Clifford 1991 | existing | cryptoscope/desk/engine.py |
+| 33 | Permutation p-value | timing vs random exposure | White 2000 | existing | cryptoscope/desk/engine.py |
 | 34 | Promotion gate (OOS trades, DSR, PBO, expectancy) | deploy only what survives | Bailey & López de Prado | existing | cryptoscope/desk/strategy_lab.py |
 | 35 | Indicator catalog (pandas-ta-classic) | ~270 indicator functions computed and audited for lookahead | pandas-ta-classic | existing | cryptoscope/desk/indicator_catalog.py |
 | 36 | India crypto tax view | per FY, no set-off, TDS | Income-tax Act | added | cryptoscope/desk/india_tax.py |
@@ -388,17 +388,20 @@ Adding a strategy never deploys it: every Lab candidate must pass the bias check
 | 57 | P&L by entry hour and weekday | seasonality of your own trades | practice | added | cryptoscope/desk/pnl.py |
 | 58 | Derivatives positioning analyst | 24 h open-interest jump with price, long/short account ratio | Binance futures data | added | cryptoscope/agents/analyst_team.py |
 | 59 | Meme-coin liquidity ranking | 24 h USDT volume of meme coins, top N traded at half size | practice | added | cryptoscope/desk/meme_coins.py |
-| 60 | Liquidity pools and sweeps | equal swing highs/lows within 0.15 %; a wick through and close back = sweep | joshyattridge/smart-money-concepts | added | cryptoscope/desk/smc.py |
-| 61 | Previous-day levels and sessions | PDH / PDL / PDC from closed UTC days; Asia / London / New York sessions | joshyattridge/smart-money-concepts | added | cryptoscope/desk/smc.py |
-| 62 | Chart digest for the AI debate | closed-bar facts (trend, momentum, volatility, SMC, liquidity, levels) as text in the debate prompt; context only, never a vote | roan-maverick/tradingview-indicator-for-ai-agents | added | cryptoscope/agents/chart_digest.py + orchestrator/bots/debate_bot.py |
-| 63 | Daily trading plan | per coin: PDH/PDL, 7-day range, opening range, VWAP, ATR; LONG BIAS / NEUTRAL / CAUTION / STAND ASIDE from regime and protections | Jakeschincariol/day-trader-skill | added | cryptoscope/desk/day_plan.py |
-| 64 | Terminal UI | read-only Textual dashboard over the HTTP API | Textualize/textual | added | cryptoscope/tui/ |
-| 65 | Portfolio risk (PORT) | historical-simulation VaR / CVaR 95 % 1 day, risk contributions w(Sw)/w'Sw, diversification ratio, correlation, loss if every stop hits | Bloomberg PORT; Riskfolio-Lib | added | cryptoscope/desk/port_risk.py (P&L) |
-| 66 | US Treasury yield curve (YCRV) | par curve today vs a month ago, 2s10s / 3m10y spreads, inversion flag | Bloomberg YCRV; home.treasury.gov | added | cryptoscope/desk/macro_rates.py (Markets) |
-| 67 | Dollar exchange rates (FXIP) | USD vs EUR / JPY / GBP / CNY / CHF / INR, 1-month change, broad dollar move | Bloomberg FXIP; Frankfurter (ECB) | added | cryptoscope/desk/macro_rates.py (Markets) |
-| 68 | Relative rotation graph | RS-Ratio / RS-Momentum vs BTC with tails; leading / weakening / lagging / improving | StockCharts RRG idea | added | cryptoscope/desk/rrg.py (Markets) |
-| 69 | Command bar | coin + function mnemonic (GP, DES, FP, PORT, YCRV, RRG ...) opens the page; navigation only | Bloomberg Terminal | added | cryptoscope/dashboard/static/cmdbar.js |
-| 70 | Push alerts (ALRT via ntfy) | alerts also pushed to an ntfy topic (https only, HTML stripped) | ntfy | added | cryptoscope/telegram/notify.py |
+| 60 | finBERT news sentiment | ProsusAI/finbert classifies each crypto-news headline; score = P(pos) - P(neg); per-coin 24 h mean logged with every debate as context (no veto) | ProsusAI/finBERT (Apache-2.0) | added | cryptoscope/agents/news_sentiment.py, engines/workers/finbert_sentiment.py |
+| 61 | Candlestick pattern edge test | 17 TA-Lib-style patterns sized against the last 10 bars; next-open entry, h-bar hold, net of fees vs the every-bar base rate; Bonferroni over 16 directional patterns | TA-Lib CDL* functions | added | cryptoscope/desk/candle_patterns.py |
+| 62 | Read-only MCP server | agents read P&L, daily log, day plan, chart digest, patterns, news sentiment, lessons and Lab forecasts over MCP stdio; no order tools | alpaca-mcp-server; HKUDS/AI-Trader | added | cryptoscope/mcp/server.py |
+| 63 | Liquidity pools and sweeps | equal swing highs/lows within 0.15 %; a wick through and close back = sweep | joshyattridge/smart-money-concepts | added | cryptoscope/desk/smc.py |
+| 64 | Previous-day levels and sessions | PDH / PDL / PDC from closed UTC days; Asia / London / New York sessions | joshyattridge/smart-money-concepts | added | cryptoscope/desk/smc.py |
+| 65 | Chart digest for the AI debate | closed-bar facts (trend, momentum, volatility, SMC, liquidity, levels) as text in the debate prompt; context only, never a vote | roan-maverick/tradingview-indicator-for-ai-agents | added | cryptoscope/agents/chart_digest.py + orchestrator/bots/debate_bot.py |
+| 66 | Daily trading plan | per coin: PDH/PDL, 7-day range, opening range, VWAP, ATR; LONG BIAS / NEUTRAL / CAUTION / STAND ASIDE from regime and protections | Jakeschincariol/day-trader-skill | added | cryptoscope/desk/day_plan.py |
+| 67 | Terminal UI | read-only Textual dashboard over the HTTP API | Textualize/textual | added | cryptoscope/tui/ |
+| 68 | Portfolio risk (PORT) | historical-simulation VaR / CVaR 95 % 1 day, risk contributions w(Sw)/w'Sw, diversification ratio, correlation, loss if every stop hits | Bloomberg PORT; Riskfolio-Lib | added | cryptoscope/desk/port_risk.py (P&L) |
+| 69 | US Treasury yield curve (YCRV) | par curve today vs a month ago, 2s10s / 3m10y spreads, inversion flag | Bloomberg YCRV; home.treasury.gov | added | cryptoscope/desk/macro_rates.py (Markets) |
+| 70 | Dollar exchange rates (FXIP) | USD vs EUR / JPY / GBP / CNY / CHF / INR, 1-month change, broad dollar move | Bloomberg FXIP; Frankfurter (ECB) | added | cryptoscope/desk/macro_rates.py (Markets) |
+| 71 | Relative rotation graph | RS-Ratio / RS-Momentum vs BTC with tails; leading / weakening / lagging / improving | StockCharts RRG idea | added | cryptoscope/desk/rrg.py (Markets) |
+| 72 | Command bar | coin + function mnemonic (GP, DES, FP, PORT, YCRV, RRG ...) opens the page; navigation only | Bloomberg Terminal | added | cryptoscope/dashboard/static/cmdbar.js |
+| 73 | Push alerts (ALRT via ntfy) | alerts also pushed to an ntfy topic (https only, HTML stripped) | ntfy | added | cryptoscope/telegram/notify.py |
 
 ## Sources
 
