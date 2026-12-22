@@ -4,12 +4,27 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 120 · Fix 45 · Modification 14 · Deletion 23 · Docs 51 · Security 2 · Test 3
+Totals: Upgrade 121 · Fix 47 · Modification 14 · Deletion 23 · Docs 52 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
+## 2026-12-23 (Wednesday)
+
+- **00:40 IST** · **Upgrade** · feat(release): container image, npm package and Windows zip built and tested on GitHub (`96048cc`, Ekanth B S)
+  - Files: +13 added · ~2 modified · −0 deleted
+  - Added: `.dockerignore`, `.github/workflows/release.yml`, `packaging/RELEASE_NOTES.md`, `packaging/build_packages.py`, `packaging/npm/README.md`, `packaging/npm/bin/zillers.mjs`, `packaging/npm/lib/home.mjs`, `packaging/npm/package.json` … and 5 more
+  - Details: Pushing a version tag builds every package from the tagged files, installs each one from scratch on a clean machine, signs in to it, and only then publishes. A push to a release/ branch does all of that without publishing.
+- **00:40 IST** · **Fix** · fix(desktop-app): start the dashboard on Windows versions that refuse a detached PowerShell (`bd09c92`, Ekanth B S)
+  - Files: +0 added · ~2 modified · −0 deleted
+  - Details: Windows PowerShell started with DETACHED_PROCESS exits at once and without an error on Windows Server 2025, so the window opened but the dashboard never started. CREATE_NO_WINDOW alone hides the helper, and it still outlives the window.
+- **00:40 IST** · **Fix** · fix(setup): list every package a fresh install needs (`e7569a1`, Ekanth B S)
+  - Files: +0 added · ~3 modified · −0 deleted
+  - Details: A clean install could not open the dashboard: joblib and lightgbm are loaded at start but were not in requirements.txt, and the Docker image also lacked LightGBM's OpenMP library. Also adds scikit-learn (used by the LightGBM models) and websockets (live prices), pinned to the versions in use. LightGBM is now imported only when a model is trained.
+
 ## 2026-12-22 (Tuesday)
 
+- **23:55 IST** · **Docs** · docs: update CHANGES.md (`141d385`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **23:55 IST** · **Docs** · docs(readme): rewrite with current screenshots and checked facts (`10d00f2`, Ekanth B S)
   - Files: +5 added · ~1 modified · −0 deleted
   - Added: `docs/images/screen-desk.webp`, `docs/images/screen-lab.webp`, `docs/images/screen-markets.webp`, `docs/images/screen-scanner.webp`, `docs/images/screen-system.webp`
