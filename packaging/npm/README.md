@@ -7,7 +7,7 @@ A crypto research and paper-trading terminal that runs on your own computer. Thi
 You need Node.js 20 or newer, Python 3.11 or 3.12, and [Ollama](https://ollama.com) with `ollama pull qwen3:8b` for the AI debate.
 
 ```bash
-npm install -g https://github.com/ekanth14/Ziller/releases/download/v1.0.0/ekanth14-ziller-1.0.0.tgz
+npm install -g https://github.com/ekanth14/Ziller/releases/download/v1.1.0/ekanth14-ziller-1.1.0.tgz
 zillers setup
 ```
 

@@ -47,12 +47,24 @@
 - **Learns from its own decisions.** Every hour it replays past decisions and blocks or shrinks the kinds of trades that lost money. A strategy can only grow after it has proven itself on at least 30 closed trades.
 - **Stops when something is wrong.** A durable emergency halt stays on across restarts until the admin clears it.
 
-### New in December 2026
+### New in version 1.1.0
 
-- **Version 1.0.0** as a Windows app, an npm package and a Docker image.
+- **Flow page.** Shows whether spot buyers or leverage move the price, open interest by exchange, and how each pattern did in the past.
+- **Funding across five exchanges.** Compares Binance, Bybit, OKX, Bitget and Hyperliquid after real order-book costs, with paper carry trades to try it.
+- **Correct funding rates.** Uses each contract's own interval. Before, every contract was read as 8-hourly, so the yearly rate of 4-hour contracts showed as half.
+- **Delisting check.** Stops the fleet from buying a coin Binance is about to remove from the spot market. Your own manual trades are not blocked.
+- **Liquidation map, order blocks and market profile.** Each says how it compares with chance. So far none of them predicted prices, so they are information only.
+- **Large orders.** Watches the live book for a minute and reports which big orders traded and which were pulled away.
+- **AI check and loss review.** Compares the AI's win probabilities with real results, and lists the costliest losses with their cause.
+- **Trading loop monitor.** Warns when something delays the checks on stops.
+- **Four more read-only tools** for AI assistants: order flow, funding, price zones and the loss review.
+
+Install it from the [latest release](https://github.com/ekanth14/Ziller/releases/latest). The release notes say how to update and keep your records.
+
+### Also new in December 2026
+
+- **Installable packages**: a Windows app, an npm package and a Docker image.
 - **Desktop app** that opens ZILLERS in its own window and restarts the dashboard after a crash.
-- **Flow page** that shows whether spot buyers or leverage move the price, and compares funding across five exchanges.
-- **Delisting check** that blocks new buys of a coin Binance is about to remove.
 - **Learning agent** that learns from every decision, taken or blocked, and drops lessons that stop being true.
 - **Model router** that tries free cloud models first, if you add a key, and falls back to local Ollama.
 - **Rust core** for the slow parts of the strategy search.
@@ -72,7 +84,7 @@ Dashed lines are feedback or control. Green means a trade can go ahead, red mean
 flowchart TB
     subgraph data [Live data]
         BIN[Binance candles<br/>and order books]
-        CTX[News, funding,<br/>market caps, macro dates]
+        CTX[News, funding, delistings,<br/>market caps, macro dates]
     end
     subgraph research [Research]
         SCAN[Scanner<br/>ranks every USDT pair]
@@ -86,15 +98,17 @@ flowchart TB
     JRN[(Journal)]
     LEARN[Learning agent]
     UI[Dashboard and alerts]
+    FLOW[Flow page<br/>order flow, funding,<br/>loss review]
     HALT[Emergency halt]
 
     BIN --> SCAN & LAB & SIG
-    CTX --> DEB
+    CTX --> DEB & RISK
     SCAN -->|coins to trade| SIG
     LAB -->|strategies that passed| SIG
     EXE --> JRN
     JRN --> UI
     JRN --> LEARN
+    CTX & JRN --> FLOW
     LEARN -.->|block, shrink or resize| RISK
     HALT -.->|stops| fleet
 
@@ -111,7 +125,7 @@ flowchart TD
     A[A candle closes] --> B{{Buy signal from the trend<br/>bot or a promoted<br/>Lab strategy?}}
     B -->|no| W[Wait for the next candle]
     B -->|yes| C[Set entry, stop, target<br/>and time limit]
-    C --> D{{Quick checks: coin held,<br/>loss limits, funding,<br/>testnet price}}
+    C --> D{{Quick checks: coin held,<br/>loss limits, funding,<br/>delisting, testnet price}}
     D -->|fail| X[No trade.<br/>The reason is saved]
     D -->|pass| E{{AI debate: bull, bear<br/>and risk views, plus news<br/>and market analysts}}
     E -->|reject, veto, timeout<br/>or unclear answer| X
@@ -274,7 +288,7 @@ These panels are on the **Flow** page. They inform you and never open a trade. E
 | :--- | :--- |
 | **Kill switch** | Stops the fleet and its AI models. The owner can also halt trading from Telegram |
 | **Protections** | Waits after each exit, and pauses trading after repeated stops or losses |
-| **Delisting check** | Reads Binance's notices and blocks new buys of a coin that is about to leave the spot market |
+| **Delisting check** | Reads Binance's notices and stops the fleet from buying a coin that is about to leave the spot market |
 | **Trading loop monitor** | Shows on the Live page if anything delays the checks on stops, and sends an alert |
 | **Fund-size profile** | Fits the number and size of positions to the account and to each coin's volume |
 | **Entry watchdog** | Explains why trades are not happening and sends an alert when a fault blocks them |
@@ -358,7 +372,7 @@ You need Python 3.11 or 3.12, and [Ollama](https://ollama.com) for the AI debate
 | Install | How |
 | :--- | :--- |
 | **Windows app** | Download the zip from the [latest release](https://github.com/ekanth14/Ziller/releases/latest), run `setup.bat`, then open `ZILLERS.exe`. It is not code-signed, so Windows may warn about it or block it; `start-in-browser.bat` works without it |
-| **npm** (Windows, macOS, Linux) | `npm install -g https://github.com/ekanth14/Ziller/releases/download/v1.0.0/ekanth14-ziller-1.0.0.tgz`, then `zillers setup` and `zillers`. More in the [package notes](packaging/npm/README.md) |
+| **npm** (Windows, macOS, Linux) | `npm install -g https://github.com/ekanth14/Ziller/releases/download/v1.1.0/ekanth14-ziller-1.1.0.tgz`, then `zillers setup` and `zillers`. More in the [package notes](packaging/npm/README.md) |
 | **Docker** | `ghcr.io/ekanth14/ziller`, see [Docker](#docker) |
 | **From source** | The steps below |
 

@@ -37,12 +37,15 @@ def check(env: Path, port: int) -> None:
                 raise SystemExit(f"no answer on {base} after 90 seconds")
             time.sleep(1)
     waited = round(time.monotonic() - started)
+    for path in ("/flow", "/flow.js"):
+        with urllib.request.urlopen(base + path, timeout=30) as page:
+            assert page.status == 200, path
     body = json.dumps({"email": settings["ADMIN_EMAIL"], "password": settings["ADMIN_INITIAL_PASSWORD"]}).encode()
     request = urllib.request.Request(f"{base}/api/auth/login", body, {"Content-Type": "application/json", "Origin": base})
     with urllib.request.urlopen(request, timeout=30) as answer:
         user = json.load(answer)["user"]
     assert user["role"] == "admin", user
-    print(f"dashboard answered after {waited} s and the admin can sign in")
+    print(f"dashboard answered after {waited} s, the Flow page loads and the admin can sign in")
 
 
 if __name__ == "__main__":
