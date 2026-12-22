@@ -1,0 +1,28 @@
+{
+  "name": "@ekanth14/ziller",
+  "version": "1.0.0",
+  "description": "ZILLERS crypto research and paper-trading terminal: the full app and a launcher that sets it up",
+  "license": "MIT",
+  "author": "Ekanth B S, Zien Organisation",
+  "homepage": "https://zillers.zienorganisation.online",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ekanth14/Ziller.git"
+  },
+  "bugs": "https://github.com/ekanth14/Ziller/issues",
+  "keywords": ["crypto", "paper-trading", "backtesting", "binance", "trading-terminal"],
+  "type": "module",
+  "bin": {
+    "zillers": "bin/zillers.mjs"
+  },
+  "files": ["app", "bin", "lib"],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "scripts": {
+    "test": "node --test test/home.test.mjs"
+  }
+}

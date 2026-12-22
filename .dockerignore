@@ -1,0 +1,12 @@
+# Only what the Dockerfile copies: keeps .env, trading records and Windows libraries out of the build.
+*
+!requirements.txt
+!.env.example
+!pytest.ini
+!cryptoscope
+!core
+!config
+!native
+**/__pycache__
+core/quant/_native
+native/build

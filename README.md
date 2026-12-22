@@ -110,6 +110,13 @@ The app starts only in OBSERVE, PAPER or TESTNET mode, and it refuses to start w
 
 You need Python 3.11 or 3.12, and [Ollama](https://ollama.com) for the AI debate. Without Ollama the dashboard runs, but START ALL will not start the fleet.
 
+| Install | How |
+| :--- | :--- |
+| **Windows app** | Download the zip from the [latest release](https://github.com/ekanth14/Ziller/releases/latest), run `setup.bat`, then open `ZILLERS.exe`. It is not code-signed, so Windows may warn about it or block it; `start-in-browser.bat` works without it |
+| **npm** (Windows, macOS, Linux) | `npm install -g https://github.com/ekanth14/Ziller/releases/download/v1.0.0/ekanth14-ziller-1.0.0.tgz`, then `zillers setup` and `zillers`. More in the [package notes](packaging/npm/README.md) |
+| **Docker** | `ghcr.io/ekanth14/ziller`, see [Docker](#docker) |
+| **From source** | The steps below |
+
 ```powershell
 git clone https://github.com/ekanth14/Ziller.git
 cd Ziller
@@ -141,14 +148,20 @@ Restore steps are in the [runbook](docs/RUNBOOK.md).
 
 ### Docker
 
-The image's files and settings are tested, but the container itself has not been run yet. Fill in `.env` as above, then:
+Fill in `.env` as above, in a folder of your choice ([template](.env.example)). With Ollama running on the same computer:
+
+```bash
+docker run -d --name zillers -p 127.0.0.1:8900:8900 --env-file .env -e OLLAMA_HOST=http://host.docker.internal:11434 --add-host host.docker.internal:host-gateway -v zillers_work:/app/work -v zillers_data:/app/data ghcr.io/ekanth14/ziller:latest
+```
+
+Or, from a clone, build it and run Ollama in Docker too:
 
 ```bash
 docker compose --profile full up --build -d
 docker compose exec ollama ollama pull qwen3:8b
 ```
 
-Open <http://localhost:8900>. The port is published to your own computer only. The databases are kept in a Docker volume, so they survive a rebuild. Put a password that contains `$` in single quotes.
+Open <http://localhost:8900>. The port is published to your own computer only. The databases are kept in Docker volumes, so they survive an update. With `docker compose`, put a password that contains `$` in single quotes; with `docker run`, use no quotes.
 
 RESUME, which clears an emergency halt, is refused in Docker. For safety it works only from the computer the server itself runs on, and a container does not count as that. Use the normal install if you plan to run the fleet.
 
