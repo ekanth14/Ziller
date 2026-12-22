@@ -16,7 +16,7 @@
 | **RiskBot** | Deterministic 5-gate exposure & circuit breaker | In-process | Peak drawdown (<10%), daily loss (<3%) |
 | **Drift Monitor** | Live-vs-backtest slippage and fill sentinel | In-process | `reports/PHASE_7_DRIFT_REPORT.json` |
 | **Local Model Cache** | Fast local debate & classifier serving | `http://localhost:11434` | `GET http://localhost:11434/api/tags` |
-| **SQLite WAL Backups** | Hourly automated snapshot rotation | In-process worker | `work/backups/hourly/` |
+| **SQLite Backups** | Daily verified zip at 20:30 (see Daily local backup) | Windows scheduled task | `work/backups/daily/` |
 
 ---
 
@@ -79,7 +79,7 @@ To halt all order generation and cancel pending working orders:
      ```bash
      python -c "import sqlite3; con = sqlite3.connect('work/runtime/orders.db'); print(con.execute('PRAGMA journal_mode;').fetchone())"
      ```
-  3. If corrupted, restore from the latest verified hourly backup in `work/backups/hourly/`.
+  3. If corrupted, restore from the latest verified backup in `work/backups/daily/` (see Daily local backup).
 
 ### Case D: Telegram Unauthorized Access / Spam Messages
 - **Symptoms**: Bot receives messages from unknown user or group chat.
@@ -169,3 +169,12 @@ At month-end or fiscal year-end:
 2. The sanitized CSV is written to `reports/ACCOUNTANT_TRADE_LEDGER.csv`.
 3. Verify that the top line includes the statutory non-tax-advice disclaimer.
 4. Transfer `reports/ACCOUNTANT_TRADE_LEDGER.csv` to your Chartered Accountant / CPA.
+
+## Daily local backup
+
+The Windows task `ZILLERS daily backup` runs `scripts/daily_backup.py` every day at 20:30, or at the next sign-in if the PC was off. It zips the live databases and record files of `work/runtime` into `work/backups/daily` and unpacks the zip again to prove it restores. Old zips are never deleted (about 8.5 MB a day in December 2026).
+
+* Last result: `work/backups/daily/last_result.json`; all results: `history.jsonl` next to it. A failure is also sent to the configured Telegram/ntfy channel.
+* Restore: stop ZILLERS, keep a copy of the current files, delete the `-wal` and `-shm` files next to each database you replace, then copy the files from the zip back to the same paths.
+* Set the task up again, or change the time: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\schedule_daily_backup.ps1 -At 20:30`.
+* The zips are on the same disk as the originals and hold the login database, so copy them to another drive only if it is private.
