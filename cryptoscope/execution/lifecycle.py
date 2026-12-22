@@ -2,6 +2,7 @@
 from contextlib import closing
 import hashlib
 import json
+import logging
 import math
 import time
 import uuid
@@ -9,9 +10,12 @@ import uuid
 from cryptoscope.storage.sqlite import connect_database
 from cryptoscope.execution.accounting import SymbolRules,fill_summary
 
+logger=logging.getLogger(__name__)
 TERMINAL={'FILLED','CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED'}
 # Signals, stops and targets come from real prices; testnet orders fill at testnet prices, which can be 10 % away.
 MAX_GAP_OF_STOP=0.5   # largest accepted price difference, as a share of the trade's own stop distance
+ORDER_NOT_FOUND=-2013      # Binance: "Order does not exist."
+MISSING_ORDER_AGE_S=60.0   # a younger order may still be on its way, so "does not exist" proves nothing yet
 
 
 class TestnetLifecycle:
@@ -170,6 +174,46 @@ class TestnetLifecycle:
                 if order.get('status') in TERMINAL:self._set_order_status(reference,order['status'])
                 self.halt_state.halt('Recovered exchange inventory requires protection repair',self.name)
             except Exception:self.halt_state.halt('Owned entry reconciliation incomplete',self.name)
+
+    def settle_leftover_exits(self,pending):
+        """Settle stop/close records that outlived their position; return the rows that still need reconciliation.
+
+        Runs at start, before the halt decision. Reads the exchange only: no order is sent or cancelled, and a halt
+        that is already set stays set. A symbol with an open position or an unresolved entry is never touched.
+        """
+        exposed=set(self.active_positions)|{row['symbol'] for row in pending if not self._is_exit(row)}
+        remaining=[]
+        for row in pending:
+            status=None
+            if self._is_exit(row) and row['mode']=='TESTNET' and row['symbol'] not in exposed:
+                try:status=self._leftover_exit_status(row)
+                except Exception as exc:
+                    logger.warning('[%s] Leftover order %s for %s not confirmed (%s)',self.name,row['order_id'],row['symbol'],type(exc).__name__)
+            if status is None:remaining.append(row);continue
+            self._set_order_status(row['order_id'],status)
+            logger.info('[%s] Leftover order %s for %s settled as %s: no open position',self.name,row['order_id'],row['symbol'],status)
+        return remaining
+
+    @staticmethod
+    def _is_exit(row):
+        return row['side']=='SELL' and str(row['order_id']).startswith(('stop_','close_'))
+
+    def _leftover_exit_status(self,row):
+        """The order's final status when the exchange proves it can no longer change what we own, else None."""
+        reference,symbol=row['order_id'],row['symbol']
+        try:order=self.binance_client.get_order(symbol=symbol,client_order_id=reference)
+        except Exception as exc:     # the client's errors carry Binance's code; this module may not import the client
+            if getattr(exc,'code',None)==ORDER_NOT_FOUND and time.time()-float(row['created_at'])>=MISSING_ORDER_AGE_S:return 'REJECTED'
+            raise
+        if (order.get('symbol')!=symbol or order.get('side')!='SELL' or order.get('clientOrderId')!=reference
+                or order.get('status') not in TERMINAL):return None
+        executed=float(order['executedQty'])
+        if executed==0:return None if order['status']=='FILLED' else order['status']
+        # It sold something: settled only if exactly that amount is already in the books.
+        for key in (reference,str(order.get('orderId'))):
+            booked=self._read_observation(key) or {}
+            if booked.get('summary') and abs(float(booked['summary']['gross'])-executed)<=1e-9:return order['status']
+        return None
 
     def _confirmed_testnet_close(self,symbol,pos):
         try:

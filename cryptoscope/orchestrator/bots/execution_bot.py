@@ -304,6 +304,8 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                 p.setdefault('peak', p.get('entry_price'))
             pending=[o for o in conn.execute("SELECT * FROM orders WHERE status='RECONCILE_REQUIRED'").fetchall()
                      if self._owns_mode(o['mode'])]
+            if self.mode=='TESTNET' and pending:
+                pending=self.settle_leftover_exits(pending)
             for row in pending:
                 self.active_orders[row['order_id']]=dict(row)
                 if row['order_id'].startswith('close_') and row['symbol'] in self.active_positions:
