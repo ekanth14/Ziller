@@ -274,6 +274,9 @@ function renderFlow() {
   const otherSrc = (f.sources || []).filter(s => !['trend_structure', 'quant_alpha'].includes(s.source));
   const veto = (f.veto_top || [])[0];
   const exitOnly = len(det('data_bot').exit_only) || 0;
+  const L = (w && w.loop_lag) || {};       // orchestrator/loop_lag.py: how late the loop runs that checks the stops
+  const lag = L.p99_ms == null ? '&nbsp;' : `loop delay <b class="${L.status === 'OK' ? '' : 'dn'}">${L.p99_ms.toFixed(0)} ms</b>` +
+    (L.status === 'OK' ? '' : ` · longest ${(L.max_ms / 1000).toFixed(1)} s`);
   const stages = [
     ['DATA', ['data_bot'], `${len(det('data_bot').symbols) ?? '—'} coins`,
       [exitOnly ? `<b>${exitOnly}</b> held coin${exitOnly === 1 ? '' : 's'} exit-only` : '15m bars + live price, every 15 s']],
@@ -293,7 +296,7 @@ function renderFlow() {
       [`exits <b>${num(f.closes)}</b> · P&L <b class="${cls(f.closed_pnl)}">${money(f.closed_pnl, true)}</b>`,
        `open positions <b>${ex.active_positions_count ?? '—'}</b>`]],
     ['JOURNAL · ALERTS', ['journal_bot', 'notifier_bot', 'command_bot'], w ? (w.status || '—') : '—',
-      [w ? `uptime <b>${dur(w.uptime_s)}</b> · commands <b>${num(det('command_bot').handled ?? 0)}</b>` : 'no heartbeat']],
+      [w ? `uptime <b>${dur(w.uptime_s)}</b> · commands <b>${num(det('command_bot').handled ?? 0)}</b>` : 'no heartbeat', lag]],
   ];
   setHTML($('flow'), stages.map(([name, bots, v, lines]) => {
     const lv = bots.map(b => B[b] ? (LEVEL[B[b].status] || 'warn') : null).filter(Boolean);

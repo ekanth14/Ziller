@@ -21,6 +21,7 @@ const FUNCS = {
   RRG:  {what: 'relative rotation vs BTC', url: () => '/markets#rrg', bare: true},
   LL:   {what: 'lead-lag: does BTC move first?', url: () => '/markets#leadlag', bare: true},
   COT:  {what: 'CME futures positioning', url: () => '/markets#cot', bare: true},
+  FLOW: {what: 'who moves the price: flow, liquidations, funding', url: s => s ? `/flow?symbol=${s}` : '/flow', bare: true},
   EQS:  {what: 'market scanner', url: () => '/scanner', bare: true},
   ARB:  {what: 'arbitrage scanner', url: () => '/lab#arb', bare: true},
   FA:   {what: 'factor agent', url: () => '/lab#factor-agent', bare: true},

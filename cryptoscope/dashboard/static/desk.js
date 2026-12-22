@@ -281,7 +281,7 @@ async function loadStructure() {
     const cell = (k, v, c = '') => `<div><span>${k}</span><b class="${c}">${v}</b></div>`;
     const usd = v => v == null ? '—' : (state.ccy === 'INR' && state.fx ? '₹' : '$') + ((v * fxk()) >= 1e9 ? ((v * fxk()) / 1e9).toFixed(2) + 'B' : ((v * fxk()) / 1e6).toFixed(1) + 'M');
     $('mstruct').innerHTML = (m.perpetual
-      ? cell('Funding /8h', f.rate == null ? '—' : (f.rate * 100).toFixed(4) + '%', cls(f.rate)) + cell('Funding APR', pct(f.apr), cls(f.apr)) +
+      ? cell(`Funding /${f.interval_hours || 8}h`, f.rate == null ? '—' : (f.rate * 100).toFixed(4) + '%', cls(f.rate)) + cell('Funding APR', pct(f.apr), cls(f.apr)) +
         cell('Basis (mark−index)', f.basis == null ? '—' : (f.basis * 100).toFixed(3) + '%') +
         cell('Open interest', usd(oi.value_usd)) + cell('OI 24h', pct(oi.change_24h), cls(oi.change_24h)) +
         cell('Long/short accts', ls.ratio == null ? '—' : ls.ratio.toFixed(2)) + cell('Taker buy/sell 1h', tf.buy_sell_ratio_1h == null ? '—' : tf.buy_sell_ratio_1h.toFixed(2)) +

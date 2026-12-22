@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from cryptoscope.orchestrator.base_bot import BaseBot, BotHealth, BotStatus
 from cryptoscope.orchestrator.event_bus import EventBus
 from cryptoscope.orchestrator.events import BaseEvent, SupervisorHeartbeat, SystemAlert
+from cryptoscope.orchestrator.loop_lag import LoopLag
 
 logger = logging.getLogger("cryptoscope.orchestrator.supervisor")
 
@@ -40,6 +41,13 @@ class SupervisorBot(BaseBot):
         self.restart_counts: Dict[str, int] = {}
         # name -> timestamp when restart can be attempted
         self._next_restart_time: Dict[str, float] = {}
+        self.loop_lag = LoopLag(alert=self._loop_blocked)
+
+    async def _loop_blocked(self, lag: float) -> None:
+        await self.emit(SystemAlert(
+            severity="WARNING", source=self.name, title="Trading loop was blocked",
+            message=f"Nothing ran for {lag:.1f} s: price checks and stops waited. Repeats are not sent for 10 minutes.",
+            details={"lag_s": round(lag, 2)}))
 
     @property
     def bots(self) -> Dict[str, BaseBot]:
@@ -75,6 +83,13 @@ class SupervisorBot(BaseBot):
 
     async def run(self) -> None:
         """Persistent supervisor watchdog loop."""
+        lag = asyncio.create_task(self.loop_lag.run())
+        try:
+            await self._watch()
+        finally:
+            lag.cancel()
+
+    async def _watch(self) -> None:
         while self._running:
             now = time.time()
             self._last_heartbeat = now
@@ -180,7 +195,8 @@ class SupervisorBot(BaseBot):
             "total_bots_count": len(self.managed_bots),
             "healthy_bots_count": healthy_count,
             "bots": bot_healths,
-            "restarts": dict(self.restart_counts)
+            "restarts": dict(self.restart_counts),
+            "loop_lag": self.loop_lag.report()
         }
 
     def health_report(self) -> Dict[str, Any]:

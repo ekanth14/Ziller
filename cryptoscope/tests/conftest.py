@@ -25,6 +25,7 @@ def isolated_governor_state(tmp_path, monkeypatch):
     monkeypatch.setenv('ZILLERS_ANALYSTS', '0')  # analysts make network calls; tests opt in
     monkeypatch.setenv('ZILLERS_ENTRY_MODE', 'taker')  # never the live paper account's maker / BNB settings
     monkeypatch.setenv('ZILLERS_BNB_FEES', '0')
+    monkeypatch.setenv('ZILLERS_DELISTING_FILTER', '0')  # reads Binance's announcement list; tests opt in
     monkeypatch.setenv('ZILLERS_MEMES', '0')  # meme sleeve fetches live tickers; tests opt in
     monkeypatch.setenv('ZILLERS_CHART_DIGEST', '0')  # debate chart digest fetches live candles; tests opt in
     monkeypatch.setenv('ZILLERS_FACTOR_AGENT', '0')  # daily factor agent fetches 12 coins + asks Ollama

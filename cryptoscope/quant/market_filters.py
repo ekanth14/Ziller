@@ -1,5 +1,5 @@
 """Market-wide entry filters for long-only spot (deep-research report: regime filters were the most useful
-long-only addition; funding extremes as a crowding warning). Both are VETO-ONLY and fail OPEN: missing data
+long-only addition; funding extremes as a crowding warning). All are VETO-ONLY and fail OPEN: missing data
 means "no opinion", never a forced trade and never a blocked fleet.
 
 - BTC trend gate: no NEW long entries while BTC's daily close is below its 50-day SMA (altcoins are highly
@@ -7,10 +7,13 @@ means "no opinion", never a forced trade and never a blocked fleet.
   convention, not tuned; the research warns such gates are parameter-sensitive.
 - Funding-rate filter: Binance USD-M perpetual funding is public (no API key). A very positive rate means
   crowded leveraged longs; BitMEX research found extreme positive funding precedes weaker returns over the
-  next 8 h. Veto a NEW long when the coin's perpetual funding is above +0.05% per 8 h (~55% a year).
+  next 8 h. Veto a NEW long when the coin's perpetual funding is above +0.05% per 8 h (~55% a year). The rate is
+  converted from the contract's own interval first: most contracts settle every 4 h, some every hour.
+- Delisting filter: no new longs in a coin that Binance has announced it will delist from spot trading.
 
 Environment: ZILLERS_BTC_GATE=1 enables the BTC gate (off by default: it halts every new entry during a BTC
-downtrend); ZILLERS_FUNDING_FILTER=0 disables the funding filter; ZILLERS_FUNDING_MAX sets its threshold.
+downtrend); ZILLERS_FUNDING_FILTER=0 disables the funding filter; ZILLERS_FUNDING_MAX sets its threshold (per 8 h);
+ZILLERS_DELISTING_FILTER=0 disables the delisting filter.
 """
 from __future__ import annotations
 
@@ -34,14 +37,17 @@ def _btc_daily_closes(n: int = 60) -> List[float]:
 
 
 def _funding(symbol: str) -> Optional[float]:
-    try:
-        d = _get_json(f"https://fapi.binance.com/fapi/v1/premiumIndex?symbol={symbol}")
-    except Exception:
-        return None                       # no perpetual for this coin, or futures API unreachable
-    try:
-        return float(d["lastFundingRate"])
-    except (KeyError, TypeError, ValueError):
-        return None
+    for perp in (symbol, "1000" + symbol):    # low-priced coins trade as 1000x contracts (PEPEUSDT -> 1000PEPEUSDT)
+        try:
+            return float(_get_json(f"https://fapi.binance.com/fapi/v1/premiumIndex?symbol={perp}")["lastFundingRate"])
+        except Exception:
+            continue
+    return None                               # no perpetual for this coin, or futures API unreachable
+
+
+def _interval(symbol: str) -> float:
+    from cryptoscope.market_data.funding_intervals import INTERVALS
+    return INTERVALS.hours(symbol)
 
 
 class BtcTrendGate:
@@ -75,14 +81,18 @@ class BtcTrendGate:
 
 
 class FundingFilter:
+    """`fetch` gives the rate per settlement, `interval` that contract's settlement interval in hours. `rate()` and the
+    threshold are per 8 hours, so a 4-hour and an 8-hour contract are judged alike."""
+
     def __init__(self, fetch: Callable[[str], Optional[float]] = _funding, max_rate: Optional[float] = None,
-                 ttl: float = 300.0):
+                 ttl: float = 300.0, interval: Optional[Callable[[str], float]] = None):
         if max_rate is None:
             try:
                 max_rate = float(os.environ.get("ZILLERS_FUNDING_MAX", "0.0005"))
             except ValueError:
                 max_rate = 0.0005
         self.fetch, self.max_rate, self.ttl = fetch, max_rate, ttl
+        self.interval = interval or (_interval if fetch is _funding else lambda _s: 8.0)
         self._cache: Dict[str, tuple] = {}
         self._lock = threading.Lock()
 
@@ -92,6 +102,11 @@ class FundingFilter:
             if hit and time.time() - hit[0] < self.ttl:
                 return hit[1]
         r = self.fetch(symbol)
+        if r is not None:
+            try:
+                r = r * 8.0 / float(self.interval(symbol))
+            except Exception:
+                pass                              # interval unknown: read the rate as a standard 8 h one
         with self._lock:
             self._cache[symbol] = (time.time(), r)
         return r
@@ -101,6 +116,21 @@ class FundingFilter:
         if r is not None and r > self.max_rate:
             return (f"FUNDING_CROWDED: {symbol} perpetual funding {r * 100:.3f}%/8h is above "
                     f"{self.max_rate * 100:.3f}%; leveraged longs are crowded.")
+        return None
+
+
+class DelistingFilter:
+    """No new longs in a coin whose spot delisting Binance has announced (market_data/delistings.py)."""
+
+    def __init__(self, source: Any = None):
+        if source is None:
+            from cryptoscope.market_data.delistings import DELISTINGS as source
+        self.source = source
+
+    def veto(self, symbol: str) -> Optional[str]:
+        for n in self.source.notices(symbol):
+            if n["scope"] == "spot":
+                return f"DELISTING: Binance will delist {symbol}" + (f" on {n['date']}" if n.get("date") else "") + "."
         return None
 
 
@@ -136,6 +166,8 @@ def default_filters() -> Dict[str, Any]:
         out["btc"] = BtcTrendGate()
     if os.environ.get("ZILLERS_FUNDING_FILTER", "1") != "0":
         out["funding"] = FundingFilter()
+    if os.environ.get("ZILLERS_DELISTING_FILTER", "1") != "0":
+        out["delisting"] = DelistingFilter()
     # OFF unless the operator opts in: pauses new entries around US CPI / jobs / FOMC releases.
     if os.environ.get("ZILLERS_MACRO_BLACKOUT", "0") == "1":
         out["macro"] = MacroEventFilter()

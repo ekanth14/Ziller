@@ -3,7 +3,7 @@ the literature and open-source tools, each mapped to where it lives in ZILLERS -
 
 Status
   existing  was already in ZILLERS before this review (file given)
-  added     implemented in this review, 2026-11-23 (file given)
+  added     implemented in this review, 2026-11-23, or since (file given)
   no        not implemented here, with the reason (usually: needs shorting / futures, co-location, or the
             measured costs make it a guaranteed loss for a retail spot account)
 Run `python -m cryptoscope.research.catalog` to regenerate docs/QUANT_CATALOG.md.
@@ -99,14 +99,14 @@ _EXTRA_STRATEGIES: List[Entry] = [
     ("DCA bot", "fixed-amount buys on a schedule", "common retail strategy", "existing", "cryptoscope/desk/paperbots.py"),
     ("Pairs trading (cointegrated coins)", "trade the z-score of a cointegrated spread", "Gatev, Goetzmann & Rouwenhorst 2006", "existing", "cryptoscope/quant/stat_arb.py (analysis; a spot-only account cannot short the leg)"),
     ("Meta-labeled primary strategy", "take only entries the ML filter approves", "López de Prado 2018", "existing", "core/quant/meta_ml.py"),
-    ("Funding-rate carry", "long spot / short perpetual to earn funding", "151 Trading Strategies sec. 18", "no", "needs a perpetual-futures short; ZILLERS trades spot only"),
+    ("Funding-rate carry", "long spot / short perpetual to earn funding", "151 Trading Strategies sec. 18", "added", "cryptoscope/derivatives/funding.py + carry.py: five-exchange board after order-book costs, paper trades only; real trading stays spot"),
     ("Cash-and-carry basis", "long spot, short dated future", "151 Trading Strategies", "no", "needs futures"),
     ("Triangular arbitrage", "BTC->ETH->USDT->BTC price loop", "standard", "no", "3 taker fees (0.30 %) exceed the loop's typical mispricing; latency 200 ms"),
     ("Cross-exchange arbitrage", "buy cheap venue, sell dear venue", "standard", "no", "transfer times and fees; latency rank decides (BIS WP 955)"),
     ("Passive market making", "quote both sides, earn the spread", "Avellaneda & Stoikov 2008", "no", "1-tick spreads vs 0.10 % maker fee: measured in the Lab's microstructure panel"),
     ("Short-selling momentum crash hedge", "short losers", "Daniel & Moskowitz 2016", "no", "spot only, no shorting"),
     ("Volatility risk premium (options)", "sell implied over realised volatility", "151 Trading Strategies", "no", "no options trading"),
-    ("Liquidation-cascade fade", "buy after forced liquidations", "crypto practice", "no", "needs futures liquidation feed; not available on spot API"),
+    ("Liquidation-cascade fade", "buy after forced liquidations", "crypto practice", "no", "liquidation levels are estimated on the Flow page (derivatives/liquidity.py); on ETH, PEPE and STRK the price was not drawn to them more than chance"),
     ("News / sentiment event trading", "trade on headline sentiment", "various", "no", "headline latency is seconds-to-minutes behind; no edge after fees measured here"),
 ]
 
@@ -182,7 +182,7 @@ HFT: List[Entry] = [
     ("Tick-size / penny-jumping", "improve the best price by one tick", "standard", "no", "cannot be first in queue at 200 ms"),
     ("Iceberg / hidden order detection", "refills at one price beyond displayed size", "practice", "no", "needs continuous L2 + trade stream; research only"),
     ("Momentum ignition (detection)", "manipulative aggressive bursts", "SEC / SEBI enforcement", "no", "market abuse: only ever detected, never done"),
-    ("Spoofing / layering (detection)", "orders placed to be cancelled", "Dodd-Frank s.747; SEBI PFUTP", "no", "illegal; listed for surveillance awareness only"),
+    ("Spoofing / layering (detection)", "orders placed to be cancelled", "Dodd-Frank s.747; SEBI PFUTP", "added", "cryptoscope/derivatives/walls.py: what became of large orders once the price reached them; detection only, doing it is illegal"),
     ("Quote stuffing (detection)", "message floods to slow others", "Egginton, Van Ness & Van Ness 2016", "no", "market abuse; not applicable"),
     ("Smart order routing", "split an order across venues by price and depth", "standard", "no", "single venue (Binance)"),
     ("Optimal execution (Almgren-Chriss)", "trade-off of impact cost and price risk", "Almgren & Chriss 2001", "added", MS),

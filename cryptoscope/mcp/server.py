@@ -89,6 +89,23 @@ def _forecast(a, get):
                                    "horizon": int(a.get("horizon") or 6), "model": model})
 
 
+def _without(d: Any, *keys: str) -> Any:
+    """Chart points left out: they fill the agent's context and the summary fields already say what they show."""
+    return {k: v for k, v in d.items() if k not in keys} if isinstance(d, dict) else d
+
+
+def _flow(a, get):
+    r = _without(get("/api/flow/regime", {"symbol": _sym(a), "interval": a.get("interval") or "1h"}), "series")
+    return {**r, "map": _without(r["map"], "cells", "t", "close")} if r.get("map") else r
+
+
+def _levels(a, get):
+    r = _without(get("/api/flow/zones", {"symbol": _sym(a), "interval": a.get("interval") or "1h"}), "bars")
+    z, p = _without(r.get("zones"), "archive"), r.get("profile") or {}
+    return {**r, "zones": z, "profile": {**p, "range": _without(p.get("range"), "levels"),
+                                         "days": [_without(d, "levels") for d in p.get("days", [])]}}
+
+
 def _str(desc: str, enum: Optional[List[str]] = None, default: Any = None) -> Dict[str, Any]:
     s: Dict[str, Any] = {"type": "string", "description": desc}
     if enum:
@@ -144,6 +161,24 @@ TOOLS: Dict[str, Dict[str, Any]] = {
                                       "5 coins and windows, each judged against the best always-up / always-down "
                                       "call, plus each model's latest 6 h forecast per coin. Instant (no job).",
                        "schema": {}, "run": lambda _a, get: _board(get)},
+    "flow_regime": {"description": "Who is moving the price now: spot buyers or leverage (spot and perpetual order flow "
+                                   "next to open interest), open interest by exchange, and an estimated liquidation "
+                                   "map, each with its measured record. Starts a background job; call again until job "
+                                   "is not RUNNING. Information only.",
+                    "schema": {"symbol": SYMBOL, "interval": _str("Bar size", ["5m", "15m", "1h"], "1h")}, "run": _flow},
+    "funding_board": {"description": "Funding-rate differences for the same coin across Binance, Bybit, OKX, Bitget and "
+                                     "Hyperliquid, after order-book costs, with what was really paid over the last three "
+                                     "days and why a pair is refused. Starts a background job; call again until job is "
+                                     "not RUNNING. Never places an order.",
+                      "schema": {}, "run": lambda _a, get: get("/api/flow/funding")},
+    "price_zones": {"description": "Order blocks with their state (untouched, tested, broken) and whether such zones held "
+                                   "more often than ordinary levels on this coin, plus the market profile (value area, "
+                                   "most-traded price, levels not revisited).",
+                    "schema": {"symbol": SYMBOL, "interval": _str("Bar size", INTERVALS, "1h")}, "run": _levels},
+    "loss_review_data": {"description": "Whether the AI models' win probabilities match what happened, and the costliest losing "
+                                    "trades: loss against plan, hours ZILLERS was off while they were open, and how the "
+                                    "same situation usually ended. Call again until job is not RUNNING.",
+                     "schema": {}, "run": lambda _a, get: get("/api/flow/review")},
 }
 
 

@@ -2,7 +2,7 @@
 and spot order-book depth. All from Binance public endpoints; nothing is estimated.
 
 Formulas
-- Funding APR          = last funding rate x 3 settlements/day x 365
+- Funding APR          = last funding rate x (24 / the contract's settlement interval in hours) x 365
 - Basis (premium)      = (mark - index) / index
 - OI change 24h        = OI value now / OI value 24 h ago - 1           (1h history)
 - Spread (bps)         = (best ask - best bid) / mid x 10,000
@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional
 
 from cryptoscope.desk.scanner import _get
+from cryptoscope.market_data import funding_intervals
 
 FAPI = "https://fapi.binance.com"
 SPOT = "https://api.binance.com"
@@ -58,7 +59,7 @@ def readings(d: Dict[str, Any]) -> List[str]:
     out = []
     f = d.get("funding") or {}
     if f.get("rate") is not None:
-        r = f["rate"]
+        r = f.get("rate_8h", f["rate"])           # every coin on the same 8 h scale, whatever its own interval
         if r >= 0.0005:
             out.append(f"Funding {r:+.4%}/8h: longs are paying heavily — crowded long positioning.")
         elif r <= -0.0003:
@@ -87,6 +88,8 @@ def readings(d: Dict[str, Any]) -> List[str]:
 class MarketStructure:
     def __init__(self, ttl_seconds: float = 30.0, getter: Callable[[str], Any] = _get):
         self.ttl, self.get = ttl_seconds, getter
+        self.intervals = (funding_intervals.INTERVALS if getter is _get
+                          else funding_intervals.FundingIntervals(get=getter))
         self._cache: Dict[str, tuple] = {}
         self._lock = threading.Lock()
 
@@ -134,7 +137,11 @@ class MarketStructure:
         if ok("premium"):
             p = res["premium"]
             rate, mark, index = _f(p.get("lastFundingRate")), _f(p.get("markPrice")), _f(p.get("indexPrice"))
-            out["funding"] = {"rate": rate, "apr": rate * 3 * 365 if rate is not None else None, "mark": mark, "index": index,
+            hours = self.intervals.hours(perp)
+            out["funding"] = {"rate": rate, "interval_hours": hours,
+                              "rate_8h": funding_intervals.per_8h(rate, hours) if rate is not None else None,
+                              "apr": funding_intervals.apr(rate, hours) if rate is not None else None,
+                              "mark": mark, "index": index,
                               "basis": (mark - index) / index if mark and index else None,
                               "next_funding_time": (_f(p.get("nextFundingTime")) or 0) / 1000 or None}
         if ok("oi_hist"):

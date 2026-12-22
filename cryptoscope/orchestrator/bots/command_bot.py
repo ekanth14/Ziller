@@ -281,7 +281,7 @@ class CommandBot(BaseBot):
             state = {"pid": os.getpid(), "run_id": os.environ.get("ZILLERS_FLEET_RUN_ID", ""),
                      "mode": self.execution_bot.mode, "updated_at": now,
                      "status": report.get("status"), "uptime_s": report.get("uptime_seconds"), "bots": bots,
-                     "restarts": report.get("restarts") or {}}
+                     "restarts": report.get("restarts") or {}, "loop_lag": report.get("loop_lag") or {}}
             tmp = self.health_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(state, default=str), encoding="utf-8")
             os.replace(tmp, self.health_file)

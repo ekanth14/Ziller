@@ -231,6 +231,22 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     if os.environ.get("ZILLERS_PAPER_BOTS", "1") != "0":   # 0 for a second, look-only instance (no duplicate fills)
         paper_bots.ensure_running()
 
+    # Paper funding-carry trades (derivatives/carry.py): created on first use, resumed when some are recorded
+    from cryptoscope.derivatives.carry import CarryBook
+    _carry_file, _carry_box = ROOT / "work" / "runtime" / "carry.db", {}
+    _carry_lock = threading.Lock()
+
+    def paper_carry():
+        with _carry_lock:
+            if "book" not in _carry_box:
+                live = os.environ.get("ZILLERS_PAPER_BOTS", "1") != "0"      # a look-only instance must not book funding twice
+                _carry_box["book"] = CarryBook(_carry_file, gate=lambda: not kill_switch.halted, notify=fleet.notify,
+                                               period=60.0 if live else 0)
+                _carry_box["book"].ensure_running()
+            return _carry_box["book"]
+    if os.environ.get("ZILLERS_PAPER_BOTS", "1") != "0" and _carry_file.is_file():
+        paper_carry()
+
     from cryptoscope.desk.price_alerts import PriceAlerts
     from cryptoscope.telegram.notify import send as _telegram_send
     price_alerts = PriceAlerts(Path(os.environ.get("ZILLERS_PRICE_ALERTS_FILE") or ROOT / "work" / "runtime" / "price_alerts.json"),
@@ -299,6 +315,7 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     _insight_cache = {}   # signal-source accuracy, 5 min
     from cryptoscope.desk.lab_jobs import LabJobs
     lab_jobs = LabJobs()  # bias check, parameter map and LEAN cross-check run in the background
+    flow_jobs = LabJobs(ttl=300.0)   # Flow page: funding board, regime and wall watch go stale quickly
     plan_jobs = LabJobs(ttl=600.0)   # daily plan: fresher than research jobs, still cached between page polls
 
     def _fleet_positions_open():
@@ -527,6 +544,8 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 "/desk.css": ("desk.css", "text/css"),
                 "/system": ("system.html", "text/html"),
                 "/system.js": ("system.js", "text/javascript"),
+                "/flow": ("flow.html", "text/html"),
+                "/flow.js": ("flow.js", "text/javascript"),
                 "/scanner": ("scanner.html", "text/html"),
                 "/scanner.js": ("scanner.js", "text/javascript"),
                 "/markets": ("markets.html", "text/html"),
@@ -1177,6 +1196,8 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
             if url.path == "/api/catalog":
                 from cryptoscope.research.catalog import catalog, summary
                 return self.json(200, {"summary": summary(), "catalog": catalog()})
+            if url.path.startswith("/api/flow/"):
+                return self._flow(url.path.rsplit("/", 1)[1], lambda k, d="": query.get(k, [d])[0])
             if url.path == "/api/lab/micro":
                 # microstructure / HFT lab: 15 s of live book + trades on Binance (research only, background job)
                 from cryptoscope.quant.microstructure import measure
@@ -1749,6 +1770,52 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 return self.json(400, {"error": str(error)})
             except Exception:
                 return self.json(503, {"error": "Dashboard data is temporarily unavailable"})
+
+        def _flow(self, name, arg):
+            """Flow page data (cryptoscope/derivatives): read-only, research and paper only."""
+            sym, iv, refresh = arg("symbol", "ETHUSDT").upper(), arg("interval", "1h"), arg("refresh") == "1"
+            if not sym.isalnum() or not 5 <= len(sym) <= 20 or not sym.endswith("USDT"):
+                return self.json(400, {"error": "Pick a USDT pair, e.g. ETHUSDT"})
+            try:
+                if name == "funding":
+                    from cryptoscope.derivatives import funding as _fd
+                    size, lev = float(arg("size", "1000")), float(arg("leverage", "2"))
+                    if not 10 <= size <= 1e6 or not 1 <= lev <= 20:
+                        return self.json(400, {"error": "Size 10 to 1,000,000 USD, leverage 1 to 20"})
+                    return self.json(200, flow_jobs.get("funding", (size, lev), lambda p: _fd.board(size, lev, progress=p), refresh))
+                if name == "regime":
+                    from cryptoscope.derivatives import regime as _rg
+                    if iv not in _rg.STEP:
+                        return self.json(400, {"error": "Pick 5m, 15m or 1h"})
+                    return self.json(200, flow_jobs.get("regime", (sym, iv), lambda p: _rg.build(sym, iv, progress=p), refresh))
+                if name == "walls":
+                    from cryptoscope.derivatives import walls as _wl
+                    seconds = int(arg("seconds", "60"))
+                    if not 10 <= seconds <= 120:
+                        return self.json(400, {"error": "Watch for 10 to 120 seconds"})
+                    return self.json(200, flow_jobs.get("walls", (sym, seconds), lambda p: _wl.watch(sym, seconds, progress=p), refresh))
+                if name == "zones":
+                    from cryptoscope.desk import profile as _pf, zones as _zn
+                    if iv not in ("5m", "15m", "1h", "4h", "1d"):
+                        return self.json(400, {"error": "Pick 5m, 15m, 1h, 4h or 1d"})
+                    done = _klines(sym, iv, 1000)[:-1]                 # the running bar is not decided yet
+                    return self.json(200, {"symbol": sym, "interval": iv, "zones": _zn.report(done),
+                                           "bars": [[c["open_time"], c["high"], c["low"], c["close"]] for c in done[-300:]],
+                                           "profile": _pf.build(_klines(sym, "5m", 1000))})
+                if name == "carry":
+                    return self.json(200, {"trades": paper_carry().list() if _carry_file.is_file() else [],
+                                           "halted": kill_switch.halted})
+                if name == "review":
+                    from cryptoscope.learning import calibration as _cal, postmortem as _pm
+                    rt = ROOT / "work" / "runtime"
+                    files = (rt / "trading_journal.db", rt / "learning.db")
+                    return self.json(200, lab_jobs.get("flow_review", ("review",), lambda p: {
+                        "status": "OK", "calibration": _cal.report(*files), "postmortem": _pm.report(*files)}, refresh))
+            except ValueError as err:
+                return self.json(400, {"error": str(err)[:200]})
+            except Exception as err:
+                return self.json(502, {"error": f"market data unavailable ({type(err).__name__})"})
+            return self.json(404, {"error": "Unknown flow panel"})
 
         def do_POST(self):
             port = self.server.server_address[1]
@@ -2339,6 +2406,31 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 except Exception:
                     result = {"ok": False, "error": "Telegram sender produced no result"}
                 return self.json(200 if result.get("ok") else 502, result)
+
+            # Paper funding-carry trades (admin + CSRF; simulated, no exchange order)
+            if url.path.startswith("/api/flow/carry/"):
+                if session.get("role") != "admin":
+                    return self.json(403, {"error": "Admin role required"})
+                parts = url.path.strip("/").split("/")   # api, flow, carry, open | <id>, [close | delete]
+                try:
+                    if parts[3] == "open" and len(parts) == 4:
+                        base = str(body.get("coin", "")).upper()
+                        if not base.isalnum() or len(base) > 20:
+                            return self.json(400, {"error": "Invalid coin"})
+                        return self.json(200, paper_carry().open(base, float(body.get("size") or 0), float(body.get("leverage") or 0),
+                                                                 session.get("email", "admin")))
+                    if len(parts) == 5 and parts[4] == "close":
+                        return self.json(200, paper_carry().close(parts[3]))
+                    if len(parts) == 5 and parts[4] == "delete":
+                        paper_carry().delete(parts[3])
+                        return self.json(200, {"deleted": parts[3]})
+                    return self.json(404, {"error": "Unknown carry action"})
+                except KeyError:
+                    return self.json(404, {"error": "Trade not found"})
+                except (ValueError, TypeError) as err:
+                    return self.json(400, {"error": str(err)})
+                except Exception as err:
+                    return self.json(502, {"error": f"an exchange did not answer ({type(err).__name__}); try again"})
 
             # Grid / DCA paper bots (admin + CSRF; paper only)
             if url.path.startswith("/api/bots/"):
