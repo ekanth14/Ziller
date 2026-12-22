@@ -4,12 +4,21 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 121 · Fix 47 · Modification 14 · Deletion 23 · Docs 54 · Security 2 · Test 3
+Totals: Upgrade 122 · Fix 47 · Modification 14 · Deletion 23 · Docs 56 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **01:44 IST** · **Docs** · docs: Flow page, December features and the roadmap comparison (`2280505`, Ekanth B S)
+  - Files: +2 added · ~2 modified · −0 deleted
+  - Added: `docs/FLOW_AND_DERIVATIVES.md`, `docs/images/screen-flow.webp`
+- **01:44 IST** · **Upgrade** · feat(flow): Flow page with cross-exchange funding, order flow, liquidation map and AI checks (`c625ad6`, Ekanth B S)
+  - Files: +25 added · ~20 modified · −0 deleted
+  - Added: `cryptoscope/dashboard/static/flow.html`, `cryptoscope/dashboard/static/flow.js`, `cryptoscope/derivatives/__init__.py`, `cryptoscope/derivatives/carry.py`, `cryptoscope/derivatives/funding.py`, `cryptoscope/derivatives/liquidity.py`, `cryptoscope/derivatives/regime.py`, `cryptoscope/derivatives/venues.py` … and 17 more
+  - Details: Adds what the roadmap paper asks for and ZILLERS did not have. Information and paper only: no new signal can open a trade. fix funding rates: use each contract's real interval instead of 8 h for all block new buys of a coin Binance is about to remove from spot funding board over five exchanges after order-book costs, with paper carry trades spot vs perpetual flow patterns, open-interest split, estimated liquidation map order blocks with history, market profile, large orders that are pulled check the AI's probabilities against results, and review the costliest losses measure and alert on delays
+- **00:53 IST** · **Docs** · docs: update CHANGES.md (`de99f00`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **00:53 IST** · **Docs** · docs(readme): correct the test count (`7a0fe11`, Ekanth B S)
   - Files: +0 added · ~1 modified · −0 deleted
 - **00:40 IST** · **Docs** · docs: update CHANGES.md (`0d1ef11`, Ekanth B S)
