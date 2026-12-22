@@ -67,3 +67,13 @@ def test_find_root_from_the_baked_path_with_a_bom(tmp_path):
 
 def test_find_root_finds_this_repo():
     assert zapp.find_root(start=Path(zapp.__file__).resolve()) == Path(zapp.__file__).resolve().parents[1]
+
+
+def test_helpers_are_hidden_but_not_detached(monkeypatch, tmp_path):
+    """Windows PowerShell started with DETACHED_PROCESS exits at once, without an error, on Windows Server 2025: the app
+    opened but the dashboard never started. CREATE_NO_WINDOW alone hides it, and it still outlives the window."""
+    flags = []
+    monkeypatch.setattr(zapp.subprocess, "Popen", lambda args, **kw: flags.append(kw["creationflags"]))
+    zapp.start_supervisor(tmp_path)
+    zapp.stop_everything(tmp_path)
+    assert flags == [0x08000000, 0x08000000]

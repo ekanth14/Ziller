@@ -32,7 +32,6 @@ TITLE = "ZILLERS"
 PORT = int(os.environ.get("ZILLERS_PORT", "8900"))
 URL = f"http://127.0.0.1:{PORT}/"
 CREATE_NO_WINDOW = 0x08000000
-DETACHED_PROCESS = 0x00000008
 MB_YESNOCANCEL, MB_ICONQUESTION, MB_ICONERROR, MB_TOPMOST = 0x3, 0x20, 0x10, 0x40000
 IDYES, IDNO = 6, 7
 
@@ -108,18 +107,18 @@ def _powershell() -> str:
 
 
 def start_supervisor(root: Path) -> None:
-    """Launch the keep-alive supervisor detached (it outlives this window). It is single-instance per port and leaves
+    """Launch the keep-alive supervisor hidden (it outlives this window). It is single-instance per port and leaves
     an already-running dashboard alone, so calling it on every app start is safe."""
     subprocess.Popen([_powershell(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File",
                       str(root / "scripts" / "zillers_keepalive.ps1"), "-Port", str(PORT), "-NoBrowser"],
-                     cwd=str(root), creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS,
+                     cwd=str(root), creationflags=CREATE_NO_WINDOW,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
 
 
 def stop_everything(root: Path) -> None:
     subprocess.Popen([_powershell(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File",
                       str(root / "scripts" / "zillers_stop.ps1")], cwd=str(root),
-                     creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS, close_fds=True)
+                     creationflags=CREATE_NO_WINDOW, close_fds=True)
 
 
 def _message(text: str, flags: int) -> int:
