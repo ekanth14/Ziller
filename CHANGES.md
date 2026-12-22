@@ -4,12 +4,16 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 121 · Fix 47 · Modification 14 · Deletion 23 · Docs 52 · Security 2 · Test 3
+Totals: Upgrade 121 · Fix 47 · Modification 14 · Deletion 23 · Docs 54 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **00:53 IST** · **Docs** · docs(readme): correct the test count (`7a0fe11`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
+- **00:40 IST** · **Docs** · docs: update CHANGES.md (`0d1ef11`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **00:40 IST** · **Upgrade** · feat(release): container image, npm package and Windows zip built and tested on GitHub (`96048cc`, Ekanth B S)
   - Files: +13 added · ~2 modified · −0 deleted
   - Added: `.dockerignore`, `.github/workflows/release.yml`, `packaging/RELEASE_NOTES.md`, `packaging/build_packages.py`, `packaging/npm/README.md`, `packaging/npm/bin/zillers.mjs`, `packaging/npm/lib/home.mjs`, `packaging/npm/package.json` … and 5 more
