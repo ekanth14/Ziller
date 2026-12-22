@@ -4,12 +4,18 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 119 · Fix 44 · Modification 14 · Deletion 23 · Docs 48 · Security 2 · Test 3
+Totals: Upgrade 120 · Fix 44 · Modification 14 · Deletion 23 · Docs 49 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-22 (Tuesday)
 
+- **23:23 IST** · **Upgrade** · feat(ops): daily verified local backup of the live trading records (`23634ea`, Ekanth B S)
+  - Files: +3 added · ~1 modified · −0 deleted
+  - Added: `scripts/daily_backup.py`, `scripts/schedule_daily_backup.ps1`, `tests/test_daily_backup.py`
+  - Details: scripts/daily_backup.py zips the live databases and record files of work/runtime into work/backups/daily while ZILLERS runs, then unpacks the zip and compares every file. A failure exits with 1, is recorded and is sent to the alert channel. Old zips are never deleted. scripts/schedule_daily_backup.ps1 registers the Windows task that runs it at 20:30, or at the next sign-in. The runbook described hourly backups that no code made; it now describes this one, with restore steps.
+- **23:17 IST** · **Docs** · docs: update CHANGES.md (`d5bc4d2`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **23:17 IST** · **Fix** · fix(testnet): settle leftover exit orders at start instead of halting (`d5930f6`, Ekanth B S)
   - Files: +1 added · ~3 modified · −0 deleted
   - Added: `tests/test_leftover_orders.py`
