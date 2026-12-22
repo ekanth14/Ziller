@@ -4,12 +4,37 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 114 · Fix 43 · Modification 14 · Deletion 23 · Docs 46 · Security 2 · Test 3
+Totals: Upgrade 119 · Fix 43 · Modification 14 · Deletion 23 · Docs 47 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
+## 2026-12-22 (Tuesday)
+
+- **23:04 IST** · **Upgrade** · feat: learning agent, strategy research, testnet price check, faster search and terminal pages (`72014f5`, Ekanth B S)
+  - Files: +99 added · ~78 modified · −0 deleted
+  - Added: `core/quant/black_litterman.py`, `cryptoscope/agents/chart_digest.py`, `cryptoscope/agents/news_sentiment.py`, `cryptoscope/dashboard/static/cmdbar.js`, `cryptoscope/dashboard/static/controllers.js`, `cryptoscope/dashboard/static/desk-alerts.js`, `cryptoscope/dashboard/static/desk-plan.js`, `cryptoscope/dashboard/static/fund.js` … and 91 more
+  - Details: Trading and safety TESTNET skips a coin whose testnet price is too far from the real market (TESTNET_PRICE_GAP), instead of buying below its own stop and halting entry watchdog: stuck entries, emergency halts and testnet price vetoes show on the Live page and in the startup report on TESTNET a learned lesson halves the size instead of vetoing; PAPER and LIVE still veto paper account resets no longer mix old buys into new positions Research and learning learning agent with lessons, daily strategy search and interval scout; base strategies run once per search (23.8 s to 6.2 s per coin) Strategy 
+- **23:03 IST** · **Upgrade** · feat(llm): router for free cloud models with a local fallback (`e3841e1`, Ekanth B S)
+  - Files: +6 added · ~1 modified · −0 deleted
+  - Added: `cryptoscope/llm/__init__.py`, `cryptoscope/llm/cloud_http.py`, `cryptoscope/llm/providers.py`, `cryptoscope/llm/router.py`, `docs/LLM_ROUTER.md`, `tests/test_llm_router.py`
+  - Details: Keys come from .env and stay blank by default, which keeps ZILLERS local-only.
+- **23:03 IST** · **Upgrade** · feat(app): ZILLERS desktop window, keep-alive launcher and stop script (`8d7716d`, Ekanth B S)
+  - Files: +8 added · ~0 modified · −0 deleted
+  - Added: `desktop_app/__init__.py`, `desktop_app/build.ps1`, `desktop_app/zillers_app.py`, `scripts/zillers.ico`, `scripts/zillers_keepalive.ps1`, `scripts/zillers_stop.ico`, `scripts/zillers_stop.ps1`, `tests/test_desktop_app.py`
+  - Details: The helper restarts the dashboard after a crash or a freeze. It never starts the trading fleet.
+- **23:03 IST** · **Upgrade** · feat(native): Rust core for the strategy search, Rattle proofs for the risk rules (`e460e6c`, Ekanth B S)
+  - Files: +11 added · ~1 modified · −0 deleted
+  - Added: `core/quant/rustcore.py`, `rattle/risk_gate/check_wsl.sh`, `rattle/risk_gate/src/Lib.antt`, `rust/Cargo.lock`, `rust/Cargo.toml`, `rust/build.py`, `rust/src/jump.rs`, `rust/src/lib.rs` … and 3 more
+  - Details: The Rust functions return exactly what Python returns; Python stays the reference and the fallback. The proofs cover a whole-number model of RiskGovernor, not the running code.
+- **23:03 IST** · **Upgrade** · feat(landing): refresh the site, harden the forms, add page metadata (`707b500`, Ekanth B S)
+  - Files: +15 added · ~33 modified · −0 deleted
+  - Added: `landing/lib/server/proposals.ts`, `landing/public/404.html`, `landing/public/assets/icon-192.png`, `landing/public/assets/icon-512.png`, `landing/public/assets/og-cover.jpg`, `landing/src/assets/zien-emblem.webp`, `landing/src/assets/zillers-showcase-logo.webp`, `landing/src/components/DesktopHome.tsx` … and 7 more
+  - Details: Collaboration forms and sign-in move to Vercel Blob storage with stricter checks, security headers are set for every page, and the form security tests run with npm test.
+
 ## 2026-12-04 (Friday)
 
+- **16:23 IST** · **Docs** · docs: update CHANGES.md (`45c9e9e`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **16:23 IST** · **Upgrade** · feat: strategy verdict ladder, factor IC lab, Chronos forecasts, skill-vs-luck scoreboard (`1ac6916`, Ekanth B S)
   - Files: +19 added · ~5 modified · −0 deleted
   - Added: `cryptoscope/desk/verdict.py`, `cryptoscope/engines/__init__.py`, `cryptoscope/engines/avellaneda_stoikov.py`, `cryptoscope/engines/jobs.py`, `cryptoscope/engines/l2_recorder.py`, `cryptoscope/engines/runner.py`, `cryptoscope/engines/workers/chronos_forecast.py`, `cryptoscope/engines/workers/hft_mm.py` … and 11 more
