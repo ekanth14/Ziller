@@ -4,12 +4,22 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 120 · Fix 44 · Modification 14 · Deletion 23 · Docs 49 · Security 2 · Test 3
+Totals: Upgrade 120 · Fix 45 · Modification 14 · Deletion 23 · Docs 51 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-22 (Tuesday)
 
+- **23:55 IST** · **Docs** · docs(readme): rewrite with current screenshots and checked facts (`10d00f2`, Ekanth B S)
+  - Files: +5 added · ~1 modified · −0 deleted
+  - Added: `docs/images/screen-desk.webp`, `docs/images/screen-lab.webp`, `docs/images/screen-markets.webp`, `docs/images/screen-scanner.webp`, `docs/images/screen-system.webp`
+  - Details: Replaces the old interface pictures and a mock-up with five screenshots of the running app, and corrects the settings, sign-in, risk and setup sections against the code.
+- **23:55 IST** · **Fix** · fix(deploy): make the Docker setup start and drop settings no code reads (`586ca32`, Ekanth B S)
+  - Files: +1 added · ~6 modified · −0 deleted
+  - Added: `tests/test_deploy_settings.py`
+  - Details: The server always listened on 127.0.0.1, so the published Docker port reached nothing. It now takes --host (default 127.0.0.1); the image passes 0.0.0.0 and compose publishes the port to this computer only. Compose also passes ADMIN_EMAIL, defaults to invite-only sign-up without a public invite code, and keeps /app/work, where the databases and the emergency halt are. The image now contains config/. .env.example loses 18 names that never had an effect, including the risk-limit ones, and gains ADMIN_EMAIL. The container itself has not been run: Docker is not installed on the development PC.
+- **23:23 IST** · **Docs** · docs: update CHANGES.md (`c57591d`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **23:23 IST** · **Upgrade** · feat(ops): daily verified local backup of the live trading records (`23634ea`, Ekanth B S)
   - Files: +3 added · ~1 modified · −0 deleted
   - Added: `scripts/daily_backup.py`, `scripts/schedule_daily_backup.ps1`, `tests/test_daily_backup.py`
