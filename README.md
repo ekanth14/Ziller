@@ -1,253 +1,223 @@
-# ⚡ ZILLER — Quantitative research, algorithmic automation, and AI-powered market intelligence
+<p align="center">
+  <img src="docs/images/zillers-brand-hero.png" alt="ZILLERS logo" width="380" />
+</p>
 
-[![CI / Production Build Verification](https://github.com/ekanth14/Ziller/actions/workflows/ci.yml/badge.svg)](https://github.com/ekanth14/Ziller/actions/workflows/ci.yml)
-[![Python 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Terminal GUI](https://img.shields.io/badge/GUI-Institutional_Dark-080a0f.svg)](#)
+<h1 align="center">ZILLERS</h1>
 
 <p align="center">
-  <img src="docs/images/zillers-brand-hero.png" alt="ZILLERS — Quantitative Cryptocurrency Trading Architecture" width="100%" />
+  A self-hosted crypto research and trading terminal for Binance Spot.<br />
+  It trades with <strong>paper money</strong> or on the <strong>Binance Spot testnet</strong>. It does not trade real money.
 </p>
 
 <p align="center">
-  <strong>Institutional Quantitative Cryptocurrency Trading, Real-Time Market Depth & Deterministic Risk Governance</strong><br />
-  <em>Conceived, engineered, and built by <strong><a href="https://github.com/ekanth14">Ekanth B S</a></strong> · Under <strong><a href="https://ziennexus.app/">Zien Organisation</a></strong></em>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11%20%7C%203.12-1f2937.svg" alt="Python 3.11 or 3.12" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1f2937.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/modes-observe%20%7C%20paper%20%7C%20testnet-2ee6a6.svg" alt="Modes: observe, paper, testnet" />
 </p>
-
-
-> **ZILLERS** is an institutional quantitative trading, multi-source crypto market aggregation, and autonomous decision terminal engineered for 24/7 continuous digital asset markets. Built with pinned runtime dependencies (`requirements.txt`; research extras in `requirements-research.txt`), deterministic risk gating, Smart Money Concept (SMC) order block analytics, and strictly grounded local AI deliberation via Ollama.
->
-> 📐 **Master Quantitative Architecture & Mathematical Specifications**: For an exhaustive, institutional breakdown of the core directory structure, technical multi-tier architecture, and all mathematical trading formulas (OLS Beta, Engle-Granger Cointegration, Ornstein-Uhlenbeck Mean Reversion, Parkinson / Garman-Klass / Yang-Zhang Volatility, CVD Order Flow, and Fractional Kelly Sizing), consult **[docs/ALGORITHMS_AND_DECISION_ARCHITECTURE.md](docs/ALGORITHMS_AND_DECISION_ARCHITECTURE.md)**; every change is logged with date and time in **[CHANGES.md](CHANGES.md)**.
-
----
-
-## ⚠️ Regulatory & Risk Disclaimer
-
-> **DISCLAIMER:** ZILLERS is experimental algorithmic trading software for educational and personal research use. Not investment or financial advice. Crypto assets are volatile and carry high risk of total loss.
->
-> **Schedule VDA Notice:** When Indian Tax Mode is toggled, statutory deductions strictly conform to Section 115BBH (31.2% flat tax on gains without inter-asset loss set-off), Section 194S (1% TDS on gross consideration), and GST on exchange commissions. Always consult a licensed financial advisor and tax professional.
-
----
-
-## 🖼️ Trading Platform Visuals & Operational Showcase
-
-Explore the core user interface modules and telemetry dashboards engineered for ZILLERS:
-
-### 1. Tactical Trading Terminal & Execution Workspace
-High-frequency execution console featuring sub-20ms deterministic execution, aggregated multi-exchange ticker feeds, live candlestick charting, and real-time execution audit logs.
 
 <p align="center">
-  <img src="docs/images/01-tactical-trading-terminal.png" alt="ZILLERS Tactical Trading Terminal" width="100%" />
+  <a href="https://zillers.zienorganisation.online">Website</a> ·
+  <a href="docs/ALGORITHMS_AND_DECISION_ARCHITECTURE.md">How it works in detail</a> ·
+  <a href="docs/RUNBOOK.md">Runbook</a> ·
+  <a href="CHANGES.md">Change log</a>
 </p>
-
----
-
-### 2. Level-3 Market Depth & Multi-Venue Liquidity Heatmap
-Real-time streaming order book depth matrix tracking composite spread imbalances, volume profiles, and liquidity sweeps across Binance, Coinbase, and Kraken.
 
 <p align="center">
-  <img src="docs/images/02-orderbook-liquidity-heatmap.png" alt="Level-3 Market Depth & Liquidity Heatmap" width="100%" />
+  Built by <a href="https://github.com/ekanth14">Ekanth B S</a> under <a href="https://ziennexus.app/">Zien Organisation</a>
 </p>
 
----
+![The ZILLERS Action Desk: a Bitcoin chart with indicators, four rule models voting, and the resulting decision](docs/images/screen-desk.webp)
 
-### 3. Algorithmic Strategy Engine & Smart Money Concepts
-Deterministic rule evaluation engine tracking Smart Money Concepts (SMC) order blocks, Fair Value Gaps (FVG), VWAP mean reversion, and walk-forward Deflated Sharpe Ratio (DSR) model validation.
+> **Disclaimer.** ZILLERS is experimental software for education and personal research. It is not investment or financial advice. Crypto assets are volatile and can lose all their value. Consult a licensed financial adviser and a tax professional.
 
-<p align="center">
-  <img src="docs/images/03-algorithmic-strategy-engine.jpg" alt="Algorithmic Strategy Engine" width="100%" />
-</p>
+## What it does
 
----
+- **Reads the market.** Live prices and candles from Binance, with the main coins checked against Coinbase and Kraken. If a feed goes stale, the screen says so instead of showing an old number.
+- **Finds and tests ideas.** A scanner ranks every Binance USDT pair, and the Strategy Lab backtests 91 strategies with fees, out-of-sample splits and corrections for luck.
+- **Trades automatically.** A fleet of small bots turns signals into trades. Every trade has to pass an AI debate and fixed risk rules first.
+- **Learns only to be more careful.** Each hour it replays its past decisions and finds the situations that lost money. It then avoids or shrinks those trades. It never adds or enlarges one.
+- **Stops when something is wrong.** A durable emergency halt stays on across restarts until the admin clears it.
 
-### 4. 5-Gate Risk Governor & Multi-Tier Emergency Kill-Switch
-Fail-safe institutional risk mitigation protocol enforcing 5 mandatory gates before live execution, 3% daily maximum loss halts, 5-second feed staleness aborts, and dual-action position flattening.
+## Screens
 
-<p align="center">
-  <img src="docs/images/04-5gate-risk-governor-killswitch.png" alt="5-Gate Risk Governor & Kill-Switch" width="100%" />
-</p>
+Captured on 22 December 2026 from the running app, with the kill switch on.
 
----
+### Strategy Lab
 
-### 5. Automated Bot Fleet Portfolio & Strategy Execution
-Multi-strategy quantitative bot manager governing risk allocation, paper trade validation, and autonomous market execution cycles across 100+ digital asset pairs.
+91 strategies on real candles, next to buy and hold. Each row shows returns, risk and both in-sample and out-of-sample results. The line above the table says whether any strategy beats random timing. In this run, none did.
 
-<p align="center">
-  <img src="docs/images/05-automated-bot-fleet.png" alt="Automated Bot Fleet Portfolio" width="100%" />
-</p>
+![Strategy Lab: equity curves and a table of backtested strategies](docs/images/screen-lab.webp)
 
----
+### Scanner
 
-### 6. Hardware Diagnostics & Sub-Millisecond PTP Telemetry
-Hardware telemetry profiling CPU affinity pinning, zero-copy buffer allocations, and sub-millisecond event loop dispatch latency (p50: 0.089ms, p99: 0.304ms).
+Every Binance USDT pair, ranked, with the reason each coin was picked or rejected.
 
-<p align="center">
-  <img src="docs/images/06-sub-ms-performance-telemetry.png" alt="Hardware Diagnostics & Telemetry" width="100%" />
-</p>
+![Scanner: ranked coins and a table of all USDT pairs with their status](docs/images/screen-scanner.webp)
 
-## 🏛 Core Architectural Highlights
+### Markets
 
-1. **Multi-Source Market Data Aggregator (Phase 2):**
-   - Real-time continuous feeds from **Binance** (`stream.binance.com`, fallback: `data-stream.binance.vision`), **Coinbase**, and **Kraken**.
-   - **Median Price Calculation:** Prices cross-checked across live sources. Deviations $>1.0\%$ trigger an `UNVERIFIED` state. Single-feed status is clearly labeled `SINGLE-SOURCE` (never pseudo-verified).
-   - **Per-Field Freshness Thresholds:** Live price stale after $5\text{s}$; coin metadata (CoinPaprika) stale after $120\text{s}$. If feeds drop, the UI displays `Unavailable`—never placeholder or simulated numbers.
-   - **Real FX Engine (Phase 3):** Real-time USD/INR rate via live currency exchange feeds with zero hardcoded seed rates; marked stale after $6\text{h}$, and the toggle automatically hides when rate is unavailable.
+CME futures positioning, the US macro calendar, the Treasury yield curve, the dollar and coin rotation. This page is background only and does not trigger trades.
 
-2. **Enterprise Authentication & Account Security (Phase 4):**
-   - Password hashing with standard library `hashlib.scrypt` ($N=16384, r=8, p=1$) and 32-byte cryptographically secure salt.
-   - Per-account brute-force exponential lockout (3 failures $\rightarrow$ 1m, 5 failures $\rightarrow$ 15m, 10 failures $\rightarrow$ permanent admin lock).
-   - Per-IP sliding-window rate limiting ($120\text{ req/min}$ general, $12\text{ req/min}$ auth).
-   - Proxy header `X-Forwarded-For` trusted only when `TRUST_PROXY=true`.
-   - Fail-closed admin bootstrap: Server startup fails immediately if `ADMIN_INITIAL_PASSWORD` is unset. Forced password change on first admin login.
-   - Configurable signup policy (`SIGNUP_MODE=open` or `SIGNUP_MODE=invite`).
+![Markets page: CME crypto futures positioning by trader group and upcoming FOMC dates](docs/images/screen-markets.webp)
 
-3. **Institutional All-Coins Listings Screener (Phase 5):**
-   - High-density table featuring 1h, 24h, 7d, and 30d performance, 24h volume, market cap, and 7-day SVG sparklines.
-   - Cross-source price verification badges (`VERIFIED`, `SINGLE-SOURCE`, `UNVERIFIED`, `STALE`).
-   - SQLite-backed per-user persistent watchlists.
+### System
 
-4. **Fast Two-Tier Decision Layer (Phase 6):**
-   - **Tier 1:** Sub-20ms deterministic execution (actual latency: p50 = 0.089ms, p99 = 0.304ms) detecting Smart Money Concepts (SMC) Order Blocks, Fair Value Gaps, liquidity sweeps, and Composite Directional Score ($-100$ to $+100$).
-   - **Tier 2:** Local Laya classifier with single-thread pinning (`torch.set_num_threads(1)`), maximum 2 binary questions per setup, and a 200ms fail-safe timeout falling back to `STAND_ASIDE`.
-   - **Explain Desk:** On-demand Gemma 4 explainer (`gemma4:12b`) for human operators, strictly grounded on stored facts.
+START ALL tests every part before the bots start and reports what failed. Here one model timed out, so the report says 25 of 26.
 
-5. **Realistic Crypto Backtester & Cost Model (Phase 7):**
-   - Asset-class slippage (5 bps for BTC/ETH, 15 bps for altcoins) and maker/taker commissions.
-   - Indian tax regime: Section 115BBH 31.2% flat tax on per-trade gains, zero loss set-off, Section 194S 1% TDS, and 18% GST on commissions.
-   - Bailey & Lopez de Prado (2014) Deflated Sharpe Ratio calculation penalizing candidate trial overfitting.
-   - Schedule VDA CSV trade ledger export with statutory disclaimers.
+![System page: the START ALL self-test report](docs/images/screen-system.webp)
 
-6. **Execution Engine & 5-Gate Live Trading Multi-Governor (Phase 8):**
-   - **Default is strictly `PAPER`**. Live execution cannot be enabled by default or accident.
-   - **5 Mandatory Live Gates:**
-     1. System environment variable `LIVE_TRADING=true`.
-     2. Real exchange API credentials set in environment (`EXCHANGE_API_KEY`, `EXCHANGE_API_SECRET`).
-     3. At least 28 forward paper days and 100 paper trades, net-positive PnL, drawdown at most 15%, and DSR at least 0.95 (configurable thresholds).
-     4. Admin password re-authentication within the past 5 minutes.
-     5. Exact operator confirmation string `"ENABLE LIVE TRADING"`.
-   - **Risk Governor:** 5% max position limit, 1.0 gross leverage limit (spot only, no shorting), max 10 open orders, 3% daily loss limit auto-halt, 5s stale feed halt, and 1.0% price divergence halt.
-   - **Emergency Kill-Switch:** Master emergency kill switch canceling open orders, flattening positions, setting state to `HALTED`, and requiring admin re-auth to resume.
-   - **Idempotent Exchange Adapter:** UUIDv4 client order IDs for deduplication across network retries.
+There are also **Live** (open trades and the bots' work), **Bots** (grid and DCA paper bots, per-strategy budgets) and **P&L** pages.
 
-The activation gate reads legacy `EXCHANGE_API_KEY` / `EXCHANGE_API_SECRET` settings; dedicated testnet credentials are separate. Gate 2 currently checks presence, not exchange withdrawal permissions. Gate 3 accepts an omitted DSR as the configured threshold and does not require timestamp evidence when callers supply aggregate statistics. These are existing readiness limitations; the protected governor was not changed. LIVE remains disabled. Authentication and sessions use `work/runtime/users.db`.
+## How a trade is decided
 
----
+```mermaid
+flowchart LR
+    A[Live candles] --> B[Signals<br/>trend, quant, promoted Lab strategies]
+    B --> C[Strategy<br/>entry, stop, target]
+    C --> D[AI debate<br/>bull, bear, risk]
+    D --> E[Risk rules<br/>fixed limits]
+    E --> F[Execution<br/>paper or testnet]
+    F --> G[Journal<br/>and alerts]
+    G -. lessons can only block or shrink .-> E
+```
 
-## 📦 Installation & Quick Start
+- **The AI can say no, but it cannot create or size a trade.** A timeout or an unclear answer counts as no.
+- **No looking ahead.** Backtests and the desk's paper book decide on closed candles and fill at the next open.
+- **Spot only.** No short selling and no leverage.
 
-### Prerequisites
-- Python 3.11 or 3.12+
-- Optional: [Docker & Docker Compose](https://www.docker.com/)
-- Optional: [Ollama](https://ollama.ai) with `gemma4:12b` pulled for conversational research synthesis.
+### Risk rules
 
-### 1. Clone & Configure Environment
+| Rule | Default |
+| :--- | :--- |
+| Largest single order | 5% of the account |
+| Largest holding in one coin | 15% of the account |
+| Open positions | 3 |
+| Risk per trade | 0.5% of the account |
+| Daily loss limit | 3% |
+| Drawdown limit | 10% |
+| Correlation with open positions | at most 0.85 |
+| Coin's 24-hour volume | at least $100,000 |
+
+The fund-size profile and learned lessons work on top of these. They can only block or shrink a trade, with one exception: for a very small account, the order limit is raised just enough to meet Binance's minimum order.
+
+On testnet, a coin is also skipped when its testnet price is too far from the real price, because the stop and target would no longer fit.
+
+### Real money
+
+The app starts only in OBSERVE, PAPER or TESTNET mode, and it refuses to start when `EXCHANGE_API_KEY` or `EXCHANGE_API_SECRET` is set. The code also has a five-gate check meant for any future live mode: an explicit setting, API keys, at least 28 days and 100 trades of profitable paper results, a fresh admin sign-in and a typed confirmation.
+
+## Quick start
+
+You need Python 3.11 or 3.12, and [Ollama](https://ollama.com) for the AI debate. Without Ollama the dashboard runs, but START ALL will not start the fleet.
+
+```powershell
+git clone https://github.com/ekanth14/Ziller.git
+cd Ziller
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+copy .env.example .env
+```
+
+Open `.env` and fill in `ADMIN_EMAIL` and `ADMIN_INITIAL_PASSWORD`. ZILLERS does not start without both. The password needs at least 12 characters, and you will be asked to change it when you first sign in. Then start ZILLERS:
+
+```powershell
+ollama pull qwen3:8b
+.venv\Scripts\python -m cryptoscope.dashboard --port 8900
+```
+
+Open <http://localhost:8900>, sign in, go to **System**, choose **PAPER** and press **START ALL**.
+
+**Testnet:** create free keys at [testnet.binance.vision](https://testnet.binance.vision), put them in `BINANCE_TESTNET_API_KEY` and `BINANCE_TESTNET_API_SECRET`, and choose **TESTNET** instead. Testnet prices can be far from real ones, so use PAPER to judge a strategy.
+
+### Windows extras
+
+| What | Command |
+| :--- | :--- |
+| Build the desktop app, `dist\ZILLERS.exe`, which opens the dashboard in its own window and restarts it after a crash | `powershell -ExecutionPolicy Bypass -File desktop_app\build.ps1` |
+| Stop ZILLERS and its fleet | `powershell -ExecutionPolicy Bypass -File scripts\zillers_stop.ps1` |
+| Back up the trading records every day at 20:30 | `powershell -ExecutionPolicy Bypass -File scripts\schedule_daily_backup.ps1` |
+
+Restore steps are in the [runbook](docs/RUNBOOK.md).
+
+### Docker
+
+The image's files and settings are tested, but the container itself has not been run yet. Fill in `.env` as above, then:
 
 ```bash
-git clone https://github.com/ekanth14/zien-crypto-trading-software.git
-cd zien-crypto-trading-software
-
-# Copy example environment configuration
-cp .env.example .env
+docker compose --profile full up --build -d
+docker compose exec ollama ollama pull qwen3:8b
 ```
 
-Edit `.env` and set your initial admin password:
-```env
-ADMIN_EMAIL=admin@yourfirm.com
-ADMIN_INITIAL_PASSWORD=MySecureAdminPassword2026!
-PORT=8900
-HOST=127.0.0.1
-```
+Open <http://localhost:8900>. The port is published to your own computer only. The databases are kept in a Docker volume, so they survive a rebuild. Put a password that contains `$` in single quotes.
 
-### 2. Run with Native Python
+RESUME, which clears an emergency halt, is refused in Docker. For safety it works only from the computer the server itself runs on, and a container does not count as that. Use the normal install if you plan to run the fleet.
 
-```bash
-# Launch terminal server
-python -m cryptoscope.dashboard --port 8900
-```
+## Settings
 
-Open your browser and navigate to:
-```
-http://localhost:8900
-```
+Set these in `.env`.
 
-### 3. Run with Docker Compose
-
-```bash
-docker compose up --build -d
-```
-
-The containerized terminal will run on port `8900` as a non-root user with automatic volume persistence for `data/`.
-
----
-
-## ⚙️ Environment Variables Reference
-
-| Variable | Default | Description |
+| Setting | Default | What it does |
 | :--- | :--- | :--- |
-| `ADMIN_EMAIL` | **Required** | Startup fails if unset. Administrator account email address. |
-| `ADMIN_INITIAL_PASSWORD` | **Required** | Startup fails if unset, <12 chars, or default. Must be changed on first login. |
-| `PORT` | `8900` | HTTP listening port. |
-| `HOST` | `127.0.0.1` | Network interface binding. |
-| `TRUST_PROXY` | `false` | Set to `true` only when running behind trusted reverse proxies (e.g. Nginx). |
-| `SIGNUP_MODE` | `open` | Set to `invite` to restrict new registrations to invite codes. |
-| `INVITE_CODE` | *(unset)* | Required registration code if `SIGNUP_MODE=invite`. Set your own secret value. |
-| `LIVE_TRADING` | `false` | Gate 1 flag for live trading. Must be explicitly set to `true` to enable live execution. |
-| `EXCHANGE_API_KEY` | `""` | Exchange API key for live execution (withdrawal permissions MUST be disabled). |
-| `EXCHANGE_API_SECRET` | `""` | Exchange API secret. |
-| `MAX_POSITION_PCT` | `0.05` | Maximum portfolio allocation per single position (5%). |
-| `MAX_GROSS_LEVERAGE` | `1.0` | Maximum gross leverage (strictly 1.0 for spot-only trading). |
-| `MAX_DAILY_LOSS_PCT` | `0.03` | Maximum daily portfolio drawdown before triggering emergency halt (3%). |
-| `MAX_OPEN_ORDERS` | `10` | Maximum concurrent open orders permitted. |
-| `DEVIATION_THRESHOLD_PCT` | `1.0` | Maximum cross-exchange price divergence before marking `UNVERIFIED`. |
-| `TICKER_STALE_SECONDS` | `5.0` | Live ticker freshness window. |
-| `METADATA_STALE_SECONDS` | `120.0` | Coin metadata (CoinPaprika / CoinLore) caching TTL. |
-| `FX_STALE_SECONDS` | `21600` | FX rate expiration window (6 hours). |
-| `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama API endpoint. |
-| `OLLAMA_MODEL` | `gemma4:12b` | Pinned LLM model name. |
+| `ADMIN_EMAIL` | required | Admin account, created on first start |
+| `ADMIN_INITIAL_PASSWORD` | required | At least 12 characters, changed at first sign-in |
+| `SIGNUP_MODE` | `invite` | `open` also needs `ALLOW_OPEN_SIGNUP=1` |
+| `INVITE_CODE` | none | Code for invited sign-ups |
+| `TRUST_PROXY` | `false` | Set to `true` only behind a proxy you trust |
+| `BINANCE_TESTNET_API_KEY`, `BINANCE_TESTNET_API_SECRET` | none | Needed for TESTNET |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`, `TELEGRAM_OWNER_USER_ID` | none | Alerts on Telegram. Set all three or none |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | Address of Ollama |
+| `OLLAMA_MODEL` | `qwen3:8b` | Local model |
+| `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `CEREBRAS_API_KEY`, `NVIDIA_API_KEY`, `MISTRAL_API_KEY` | none | Optional free cloud models, tried before Ollama. See the [router guide](docs/LLM_ROUTER.md) |
+| `ZILLERS_LESSONS` | `1` | `0` turns learned lessons off |
+| `ZILLERS_TESTNET_LESSON_SHRINK` | `1` | On testnet a lesson halves a trade. `0` makes it block the trade |
+| `ZILLERS_MACRO_BLACKOUT` | off | `1` pauses new trades around major US data releases |
 
----
+The 3% daily loss and 10% drawdown limits are fixed in the code and cannot be changed here. Set the port with `--port`.
 
-## 📡 Public Market Data Attributions & Licensing
+## Under the hood
 
-- **CoinPaprika:** Market cap rankings, supply, 24h volumes and coin logos from the free [CoinPaprika API](https://api.coinpaprika.com/) (no key; 20,000 calls a month). **CoinLore:** fallback from the free [CoinLore API](https://www.coinlore.com/cryptocurrency-data-api).
-- **Binance:** Real-time ticker and kline WebSocket streams provided by [Binance Public API](https://binance-docs.github.io/apidocs/spot/en/) and [Binance Vision Fallback](https://data-stream.binance.vision).
-- **Coinbase:** Market quote feeds provided by [Coinbase Developer Exchange API](https://docs.cdp.coinbase.com/).
-- **Kraken:** Real-time WebSocket public quote and trade feeds.
+| Language | What it does here |
+| :--- | :--- |
+| **Python** | The app, bots, exchange and AI calls. Also the fallback when a native library is missing |
+| **Rust** | The slow loops of the strategy search, with results identical to Python |
+| **C++** | Simulations: Monte Carlo drawdown, Hurst exponent, hidden Markov model |
+| **OCaml** | A second version of the risk governor, compared with Python in the start-up self-test |
+| **AnTT** (from Anthropic's Rattle) | Machine-checked proofs about a simplified model of the governor's rules |
 
----
+The native parts are optional. Build them with `python rust/build.py` and `python native/build.py`. The OCaml check and the proofs cover the risk governor, not the RiskBot that decides fleet orders.
 
-## 🧪 Testing & Verification
+**Accounts.** Passwords are hashed with scrypt. Five failed sign-ins lock an account for up to 15 minutes. The server listens only on the computer it runs on, unless you start it with `--host`.
 
-Run the full pytest suite:
+**Costs and Indian tax.** Backtests can apply fees, slippage and Indian crypto tax rules: 31.2% under Section 115BBH with no loss set-off, 1% TDS under Section 194S, and 18% GST on fees. The numbers are estimates, not tax advice.
 
-```bash
-pytest -v
+## Tests
+
+```powershell
+.venv\Scripts\python -m pytest -q
 ```
 
-Or via unittest runner:
+There are 1,388 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
 
-```bash
-python -m unittest discover -s cryptoscope/tests -p "test_*.py"
-```
+## Documentation
 
-The suite (400+ tests across `cryptoscope/tests` and `tests/`) covers, among others:
-- `test_governor.py`: 5-gate live trading governor, emergency kill switch, risk limits, stale feed halts, cross-feed divergence halts.
-- `test_backtest_costs.py`: Slippage, maker/taker fees, Indian tax model (Section 115BBH & 194S), Deflated Sharpe Ratio, Schedule VDA CSV export.
-- `test_fx.py`: Real FX rate fetching, unavailable state handling, staleness transitions.
-- `test_market_data.py`: Multi-source median aggregator, divergence detection, fallback connections, WAL candle store.
-- `test_auth.py`: Scrypt hashing, account lockout backoff, rate limiter, admin bootstrapping, CSRF validation.
-- `test_dashboard.py`: Route handlers, live data feeds, feature catalogs.
-- `test_autotrader.py`: Pre-trade risk gates, order block detection, autonomous cycle evaluation.
+| Guide | About |
+| :--- | :--- |
+| [Algorithms and decisions](docs/ALGORITHMS_AND_DECISION_ARCHITECTURE.md) | Every formula, strategy and risk rule |
+| [Runbook](docs/RUNBOOK.md) | Daily operation, backups and restore |
+| [Learning agent](docs/LEARNING_AGENT.md) | How lessons are learned and dropped |
+| [Model router](docs/LLM_ROUTER.md) | Free cloud models and local Ollama |
+| [Research engines](docs/ENGINES.md) | VectorBT, NautilusTrader, HftBacktest and others |
+| [Trader and tech guide (PDF)](docs/guides/ZILLERS_Trader_and_Tech_Guide.pdf) | The whole system in one document |
+| [Kids guide (PDF)](docs/guides/ZILLERS_Kids_Guide.pdf) | The same ideas in simple words |
 
----
+## Data sources
 
----
+[Binance](https://developers.binance.com/docs/binance-spot-api-docs), [Coinbase](https://docs.cdp.coinbase.com/) and [Kraken](https://docs.kraken.com/) for prices, [CoinPaprika](https://api.coinpaprika.com/) and [CoinLore](https://www.coinlore.com/cryptocurrency-data-api) for market caps, the CFTC for futures positioning, the US Treasury for yields, FRED and the Federal Reserve for the macro calendar, and ECB reference rates through [Frankfurter](https://frankfurter.dev/).
 
-## 🤝 Research Collaboration & Submissions Desk
+## Work with us
 
-ZILLERS is engineered in the open under [Zien Organisation](https://ziennexus.app/). Quantitative researchers, machine learning engineers, and algorithmic traders can propose models, academic paper implementations, and strategy integrations:
+Researchers and engineers can propose a model, a paper or a strategy on the [collaboration page](https://zillers.zienorganisation.online/collaborate).
 
+## License
 
-## 📄 License
-
-This software is released under the [MIT License](LICENSE).
+[MIT](LICENSE)
