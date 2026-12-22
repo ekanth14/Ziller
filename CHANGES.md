@@ -4,12 +4,18 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 119 · Fix 43 · Modification 14 · Deletion 23 · Docs 47 · Security 2 · Test 3
+Totals: Upgrade 119 · Fix 44 · Modification 14 · Deletion 23 · Docs 48 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-22 (Tuesday)
 
+- **23:17 IST** · **Fix** · fix(testnet): settle leftover exit orders at start instead of halting (`d5930f6`, Ekanth B S)
+  - Files: +1 added · ~3 modified · −0 deleted
+  - Added: `tests/test_leftover_orders.py`
+  - Details: A stop that Binance rejected kept its RECONCILE_REQUIRED record after the position was sold, so every TESTNET start halted (22 Dec, STRK). A close order whose reply was lost could do the same. At start, before the halt decision, the bot now asks the exchange about such records. It settles one only if the order ended without selling, if the amount it sold is already booked, or if the exchange says it does not exist and it is over a minute old. Open positions, unresolved entries, working orders and unclear answers still halt. The check never sends an order or clears a halt.
+- **23:04 IST** · **Docs** · docs: update CHANGES.md (`4051460`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **23:04 IST** · **Upgrade** · feat: learning agent, strategy research, testnet price check, faster search and terminal pages (`72014f5`, Ekanth B S)
   - Files: +99 added · ~78 modified · −0 deleted
   - Added: `core/quant/black_litterman.py`, `cryptoscope/agents/chart_digest.py`, `cryptoscope/agents/news_sentiment.py`, `cryptoscope/dashboard/static/cmdbar.js`, `cryptoscope/dashboard/static/controllers.js`, `cryptoscope/dashboard/static/desk-alerts.js`, `cryptoscope/dashboard/static/desk-plan.js`, `cryptoscope/dashboard/static/fund.js` … and 91 more
