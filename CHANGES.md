@@ -4,12 +4,17 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 124 · Fix 50 · Modification 15 · Deletion 23 · Docs 64 · Security 2 · Test 3
+Totals: Upgrade 124 · Fix 51 · Modification 15 · Deletion 23 · Docs 65 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **12:57 IST** · **Fix** · fix(risk): base the daily loss limit on the fund that is really traded (`1cded8b`, Ekanth B S)
+  - Files: +0 added · ~4 modified · −0 deleted
+  - Details: RiskBot restored the TESTNET fund from risk_state.json but kept working out the 3 % daily limit from the paper account's size: $300 for a $65 fund, so the breaker could never trip. The limit is now a share of what the restored fund was worth when the day began, so a restart after a loss does not move it. It can only be lowered this way, never raised.
+- **12:25 IST** · **Docs** · docs: update CHANGES.md (`3016645`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **12:25 IST** · **Upgrade** · feat(risk): let the operator lift the trade limit, and trade more meme coins (`8376c05`, Ekanth B S)
   - Files: +1 added · ~11 modified · −0 deleted
   - Added: `tests/test_no_position_limit.py`
