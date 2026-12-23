@@ -5,7 +5,9 @@ Workflow
 2. Filters    - drop operator-excluded symbols (BTC/ETH/SOL by default, see cryptoscope.trading_universe),
                 stablecoins/fiat and leveraged tokens; require 24h quote volume >= min_quote_volume;
                 drop pairs that moved more than max_24h_move in 24h (pump/dump risk); TESTNET mode keeps
-                only pairs that exist on the Binance Spot testnet.
+                only pairs that exist on the Binance Spot testnet, and picks only those whose testnet price is
+                within MAX_TESTNET_GAP of the real one (the others stay ranked, so the market is still judged on
+                every coin).
 3. Shortlist  - up to `shortlist` (default 250, i.e. effectively every liquid pair) survivors get 90 daily candles each.
 4. Factors    - r7, r30 (returns), vol30 (annualised volatility of daily log returns),
                 risk-adjusted momentum  M = (0.4*r7 + 0.6*r30) / vol30,
@@ -123,6 +125,25 @@ def fetch_trading_usdt_symbols(base_url: str) -> set:
             if s.get("status") == "TRADING" and s.get("quoteAsset") == "USDT" and s.get("isSpotTradingAllowed", True)}
 
 
+def fetch_testnet_quotes() -> Dict[str, Dict[str, float]]:
+    """Last trade, best bid and best ask of every testnet symbol, in one public call."""
+    return {t["symbol"]: {"last": float(t["lastPrice"]), "bid": float(t["bidPrice"]), "ask": float(t["askPrice"])}
+            for t in _get(f"{TESTNET}/api/v3/ticker/24hr", timeout=15)}
+
+
+def price_gap(quote: Optional[Dict[str, float]], real: float) -> Optional[float]:
+    """How far the testnet price is from the real one: the worst of last, bid and ask, as a signed fraction.
+    None = no usable testnet price (not quoted, or an empty side of the book)."""
+    prices = [(quote or {}).get(k) or 0.0 for k in ("last", "bid", "ask")]
+    if not real > 0 or not all(math.isfinite(p) and p > 0 for p in prices):
+        return None
+    return max((p / real - 1 for p in prices), key=abs)
+
+
+def fits_testnet(gap: Optional[float]) -> bool:
+    return gap is not None and abs(gap) <= MAX_TESTNET_GAP
+
+
 # --------------------------------------------------------------------------- factor maths
 def _sma(xs, n):
     return sum(xs[-n:]) / n if len(xs) >= n else None
@@ -200,6 +221,10 @@ RISK_OFF_MEDIAN_24H = float(os.environ.get("ZILLERS_RISK_OFF_MEDIAN", "-0.03")) 
 MAX_SPREAD = float(os.environ.get("ZILLERS_MAX_SPREAD", "0.0015"))          # 0.15% of mid
 MIN_DEPTH_USD = float(os.environ.get("ZILLERS_MIN_DEPTH_USD", "5000"))   # within 0.2% of mid, thinner side
 MIN_ATR1H = 0.0025 # 0.25%/h: a 0.5-1% target is reachable within a few hours
+# TESTNET orders fill at testnet prices, but signals and stops come from real ones. ExecutionBot refuses a trade when they
+# differ by more than half its stop distance (execution/lifecycle.py, MAX_GAP_OF_STOP), and scalp stops are at most 1%
+# wide: beyond 0.5% no scalp trade in the coin could pass.
+MAX_TESTNET_GAP = 0.005
 MAX_ATR1H = 0.03     # above 3%/h, ordinary noise hits a 0.5-1% stop most of the time
 
 
@@ -251,6 +276,7 @@ class MarketScanner:
                  tickers_fetcher: Callable[[], List[Dict[str, Any]]] = fetch_24h_tickers,
                  klines_fetcher: Callable[..., List[Dict[str, float]]] = fetch_klines,
                  testnet_symbols: Callable[[], set] = lambda: fetch_trading_usdt_symbols(TESTNET),
+                 testnet_quotes: Callable[[], Dict[str, Dict[str, float]]] = fetch_testnet_quotes,
                  live_symbols: Optional[Callable[[], set]] = None, fallback: Optional[bool] = None,
                  book_fetcher: Optional[Callable[[], Dict[str, Dict[str, float]]]] = fetch_book_tickers,
                  depth_fetcher: Optional[Callable[[str], Dict[str, Any]]] = fetch_depth,
@@ -261,7 +287,7 @@ class MarketScanner:
         self.min_quote_volume, self.max_24h_move = min_quote_volume, max_24h_move
         self.shortlist, self.top_n, self.ttl = shortlist, top_n, ttl_seconds
         self.tickers_fetcher, self.klines_fetcher = tickers_fetcher, klines_fetcher
-        self.testnet_symbols = testnet_symbols
+        self.testnet_symbols, self.testnet_quotes = testnet_symbols, testnet_quotes
         self.live_symbols = live_symbols or (lambda: fetch_trading_usdt_symbols(ENDPOINTS[0]))
         self._cache: Dict[str, tuple] = {}
         self._lock = threading.Lock()
@@ -278,8 +304,12 @@ class MarketScanner:
         started = time.perf_counter()
         tickers = self.tickers_fetcher()
         tradable = self.live_symbols()
-        testnet = None
+        testnet, quotes, quote_error = None, None, None
         if mode == "TESTNET":
+            try:
+                quotes = self.testnet_quotes()
+            except Exception as exc:     # no testnet prices: keep the coins, the entry check still guards every trade
+                quote_error = type(exc).__name__
             try:
                 testnet = self.testnet_symbols()
             except Exception:
@@ -301,6 +331,8 @@ class MarketScanner:
             row = {"symbol": sym, "base": base, "price": float(t["lastPrice"]),
                    "chg_24h": float(t["priceChangePercent"]) / 100, "quote_volume": float(t["quoteVolume"]),
                    "high_24h": float(t["highPrice"]), "low_24h": float(t["lowPrice"]), "trades_24h": int(t.get("count", 0))}
+            if quotes is not None:
+                row["testnet_gap"] = price_gap(quotes.get(sym), row["price"])
             reason = None
             if sym in blocked:
                 reason = "operator_excluded"
@@ -389,6 +421,10 @@ class MarketScanner:
                     why.append("drawdown > 25%")
                 if f["vol30"] < MIN_VOL30:
                     why.append("pegged / no volatility")
+                if quotes is not None and not fits_testnet(r["testnet_gap"]):
+                    g = r["testnet_gap"]
+                    why.append("no usable testnet price" if g is None else
+                               f"testnet price {abs(g):.1%} {'below' if g < 0 else 'above'} the real one")
                 r["eligible"], r["why_not"] = not why, why
         ranked = sorted(scored, key=lambda r: -r["score"])
         for r in ranked:
@@ -400,9 +436,14 @@ class MarketScanner:
         market_chg = chg[len(chg) // 2] if chg else 0.0
         risk_off = market_chg <= RISK_OFF_MEDIAN_24H
         if self.fallback and not risk_off and len(top) < self.top_n:
-            top +=self._short_term_picks([r for r in ranked if not r["eligible"]], self.top_n - len(top))
+            top += self._short_term_picks([r for r in ranked if not r["eligible"]
+                                           and (quotes is None or fits_testnet(r["testnet_gap"]))], self.top_n - len(top))
         tiers = {t: [r["symbol"] for r in ranked if r.get("tier") == t] for t in ("TREND", "SHORT_TERM", "POTENTIAL")}
+        testnet_view = None if mode != "TESTNET" else {
+            "max_gap": MAX_TESTNET_GAP, "error": quote_error,
+            "skipped": [] if quotes is None else [r["symbol"] for r in ranked if not fits_testnet(r["testnet_gap"])]}
         result = {
+            "testnet": testnet_view,
             "tiers": tiers, "status": "OK", "mode": mode, "generated_at": now, "took_s": round(time.perf_counter() - started, 2),
             "top": top, "market": {"median_24h": round(market_chg, 4), "risk_off": risk_off}, "ranked": ranked, "all": sorted(rows, key=lambda r: -r["quote_volume"]),
             "counts": {"universe": len(rows), "survivors": len(survivors), "scored": len(scored), "excluded": excluded},
@@ -417,6 +458,12 @@ class MarketScanner:
         with self._lock:
             self._cache[mode] = (now, result)
         return result
+
+    def testnet_gaps(self) -> Dict[str, Optional[float]]:
+        """Current testnet-to-real price gap of every coin the testnet quotes (two public calls, no ranking)."""
+        quotes = self.testnet_quotes()
+        return {t["symbol"]: price_gap(quotes.get(t["symbol"]), float(t["lastPrice"]))
+                for t in self.tickers_fetcher() if t.get("symbol") in quotes}
 
     def _short_term_picks(self, rest: List[Dict[str, Any]], slots: int) -> List[str]:
         """Tiers b/c: when too few coins pass the daily trend filter, pick the best short-term movers."""
@@ -468,7 +515,13 @@ def _short_term_rank(cands):
 
 
 class Autopilot:
-    """Scan -> trade the top N -> rescan every `period` and rotate only when the fleet is flat."""
+    """Scan -> trade the top N -> rescan every `period` and rotate only when the fleet is flat.
+
+    On TESTNET, prices can leave the real market for hours and come back within minutes, so every RECHECK_S it also
+    looks whether the coin list still fits and rescans early when it does not.
+    """
+
+    RECHECK_S = 900.0
 
     def __init__(self, scanner: MarketScanner, fleet, positions_open: Callable[[], int], notify=None,
                  period_seconds: float = 4 * 3600, tier_log: Optional[Path] = None):
@@ -478,6 +531,7 @@ class Autopilot:
         self.enabled = False
         self.mode = "PAPER"
         self.last: Dict[str, Any] = {}
+        self._skipped: List[str] = []        # TESTNET: coins the last scan left out for their testnet price
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -495,12 +549,37 @@ class Autopilot:
         self._stop.set()
 
     def _loop(self, actor):
-        while not self._stop.wait(self.period):
+        next_scan = time.monotonic() + self.period
+        while not self._stop.wait(max(0.0, min(self.RECHECK_S, next_scan - time.monotonic()))):
+            due = time.monotonic() >= next_scan
+            if due:
+                next_scan = time.monotonic() + self.period
             if self.enabled:
                 try:
-                    self._cycle(actor)
+                    if due:
+                        self._cycle(actor)
+                    else:
+                        self.recheck(actor)
                 except Exception as exc:
                     self.last = {**self.last, "error": type(exc).__name__, "at": time.time()}
+
+    def recheck(self, actor: str) -> bool:
+        """TESTNET only: rescan now if most of the fleet's coins drifted away from the real price, or if at least half a
+        fleet's worth of skipped coins came back. Never starts a fleet that is not running."""
+        status = self.fleet.status() if self.mode == "TESTNET" else {}
+        current = (status.get("symbols") or []) if status.get("running") else []
+        if not current or status.get("mode", self.mode) != self.mode:     # e.g. a PAPER fleet started by hand
+            return False
+        try:
+            gaps = self.scanner.testnet_gaps()
+        except Exception:                    # no prices, no opinion: the entry check still guards every trade
+            return False
+        usable = sum(fits_testnet(gaps.get(s)) for s in current)
+        back = sum(fits_testnet(gaps.get(s)) for s in self._skipped if s not in current)
+        if usable * 2 >= len(current) and back < max(3, len(current) / 2):
+            return False
+        self._cycle(actor)
+        return True
 
     def _cycle(self, actor: str, first: bool = False) -> Dict[str, Any]:
         from cryptoscope.desk import fleet_coins
@@ -514,6 +593,12 @@ class Autopilot:
             memes, _ = filter_symbols(meme_coins.discover()["selected"])
         except Exception:
             memes = []
+        testnet = scan.get("testnet") or {}
+        self._skipped = list(testnet.get("skipped") or [])
+        if testnet and not testnet.get("error"):                # the meme sleeve does not come from the scanner's picks
+            gaps = {r["symbol"]: r.get("testnet_gap") for r in scan["all"]}
+            self._skipped += [s for s in memes if not fits_testnet(gaps.get(s)) and s not in self._skipped]
+            memes = [s for s in memes if fits_testnet(gaps.get(s))]
         top = fleet_coins.merge(pinned, scan["top"], coins["scanner_picks"], memes)
         status = self.fleet.status()
         current = status.get("symbols") if status.get("running") else None
@@ -530,7 +615,8 @@ class Autopilot:
                 action = "rotated"
             else:
                 action = "rotation deferred (open positions)"
-        self.last = {"at": time.time(), "top": top, "action": action, "previous": current}
+        self.last = {"at": time.time(), "top": top, "action": action, "previous": current,
+                     "testnet_skipped": self._skipped}
         if action in {"started", "rotated"}:
             self._log_tiers(scan, top)
         if self.notify and action in {"started", "rotated"}:

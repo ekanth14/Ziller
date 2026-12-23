@@ -360,7 +360,7 @@ There are also **Live** (open trades and the bots' work), **Bots** (grid and DCA
 
 Learned lessons and the fund-size profile work on top of these and can only block or shrink a trade. Two things can raise the order limit: a strategy with a proven profit, as shown above, and a very small account, whose limit rises just enough to meet Binance's minimum order.
 
-On testnet, a coin is also skipped when its testnet price is too far from the real price, because the stop and target would no longer fit.
+On testnet, a coin is also skipped when its testnet price is too far from the real price, because the stop and target would no longer fit. The scanner leaves such coins out when it picks the fleet's coins. Testnet prices can drift for hours and then recover, so the autopilot checks them every 15 minutes and rescans early if the coin list no longer fits.
 
 ### Real money
 
@@ -475,7 +475,7 @@ The native parts are optional. Build them with `python rust/build.py` and `pytho
 .venv\Scripts\python -m pytest -q
 ```
 
-There are 1,466 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
+There are 1,479 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
 
 ## Documentation
 

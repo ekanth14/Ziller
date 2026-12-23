@@ -30,7 +30,8 @@ def _scanner(**kw):
     syms = {t["symbol"] for t in tickers}
     return MarketScanner(book_fetcher=None, tickers_fetcher=lambda: tickers, live_symbols=lambda: syms,
                          klines_fetcher=lambda s, i, n: _klines(TREND.get(s, 0.0), n=n, vol=0.03 if i == "1d" else 0.004, seed=len(s)),
-                         testnet_symbols=lambda: {"UPAUSDT", "UPBUSDT"}, **kw)
+                         testnet_symbols=lambda: {"UPAUSDT", "UPBUSDT"},
+                         testnet_quotes=lambda: {s: {"last": 10.0, "bid": 10.0, "ask": 10.0} for s in TREND}, **kw)
 
 
 def test_scanner_filters_and_picks_top_uptrends():

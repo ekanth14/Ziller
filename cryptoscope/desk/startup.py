@@ -213,6 +213,9 @@ def build_default_checks(mode: str, *, kill_switch, risk_governor, fleet, autopi
         r = scanner.scan(mode)
         top = r.get("top", [])
         msg = f"{r['counts']['universe']} coins scanned, {r['counts']['scored']} scored, eligible: {', '.join(top) or 'none right now'}"
+        skipped = (r.get("testnet") or {}).get("skipped") or []
+        if skipped:
+            msg += f" · {len(skipped)} skipped, their testnet price is too far from the real one"
         return "ok", msg
 
     def c_desk():
@@ -465,7 +468,9 @@ def build_default_checks(mode: str, *, kill_switch, risk_governor, fleet, autopi
         if st.get("running"):
             return "ok", f"fleet running in {st.get('mode')} on {', '.join(st.get('symbols', []))}"
         if last.get("action") == "no eligible symbols":
-            return "warn", "autopilot on, but no coin is eligible right now — it rescans every 4 h"
+            off = len(last.get("testnet_skipped") or [])
+            return "warn", ("autopilot on, but no coin is eligible right now — it rescans every 4 h"
+                            + (f" · {off} coins skipped, their testnet price is too far from the real one" if off else ""))
         return "fail", f"fleet not running ({last.get('action', 'unknown')}, exit {st.get('exit_code')})"
 
     def c_telegram():
