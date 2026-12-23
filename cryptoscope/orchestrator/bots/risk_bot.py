@@ -29,9 +29,14 @@ logger = logging.getLogger("cryptoscope.orchestrator.risk_bot")
 NO_LIMIT = 1_000_000          # more trades than any fund can pay for
 
 
+def _min_order() -> float:
+    """The smallest order the exchange takes."""
+    return float(os.environ.get("ZILLERS_MIN_ORDER_USDT", "5"))
+
+
 def _min_order_floor() -> float:
     """The smallest order worth sending: the exchange minimum plus 2 % for rounding the quantity down."""
-    return float(os.environ.get("ZILLERS_MIN_ORDER_USDT", "5")) * 1.02
+    return _min_order() * 1.02
 
 
 class RiskBot(BaseBot):
@@ -230,8 +235,15 @@ class RiskBot(BaseBot):
         elif isinstance(event, PositionClosed):
             self._handle_position_closed(event)
 
-    def check_pre_trade_risk(self, intent: TradeIntent) -> Tuple[bool, List[str]]:
-        """Deterministic pre-trade risk gating before expensive LLM deliberation."""
+    async def pre_trade_risk(self, intent: TradeIntent) -> Tuple[bool, List[str]]:
+        """check_pre_trade_risk for the trading loop. The market filters ask Binance (2-3 s on a bad day), so they answer
+        in a thread; stops and price checks go on. Every other rule is read after that wait, from what is true then."""
+        market = await asyncio.to_thread(self._market_filter_reasons, intent)
+        return self.check_pre_trade_risk(intent, market)
+
+    def check_pre_trade_risk(self, intent: TradeIntent, market_reasons: Optional[List[str]] = None) -> Tuple[bool, List[str]]:
+        """Deterministic pre-trade risk gating before expensive LLM deliberation. Without `market_reasons` it asks the
+        market filters itself, which can take seconds: the trading loop uses pre_trade_risk."""
         veto_reasons = []
         self._roll_day()
         if not self._valid_prices(intent):
@@ -247,7 +259,7 @@ class RiskBot(BaseBot):
         held = self._already_held_reason(intent)
         if held:
             veto_reasons.append(held)
-        veto_reasons.extend(self._market_filter_reasons(intent))
+        veto_reasons.extend(self._market_filter_reasons(intent) if market_reasons is None else market_reasons)
 
         if self.protections is not None:
             locked, reasons = self.protections.is_locked(intent.symbol)
@@ -277,7 +289,30 @@ class RiskBot(BaseBot):
         if stop_dist < self.min_stop_fraction:
             veto_reasons.append(f"STOP_TOO_TIGHT: Stop distance ({stop_dist*100:.2f}%) below minimum {self.min_stop_fraction*100:.2f}%.")
 
+        # The fund rule for the smallest order the exchange takes. Costs only grow with the size, so a target too close
+        # to them even here is refused in the end anyway: say so now, not after a slow debate. The number of positions
+        # (0 here) can change during the debate, so only the final decision counts them.
+        fund = self._fund_check(intent, _min_order(), 0, stop_dist)[0]
+        if fund:
+            veto_reasons.append(fund)
+
         return len(veto_reasons) == 0, veto_reasons
+
+    def _fund_check(self, intent, usd: float, open_positions: int, stop_distance: float) -> Tuple[Optional[str], float, List[str]]:
+        """The fund-size profile's answer to an order of `usd`: (veto reason or None, the largest size allowed, notes).
+        It has no say when the operator chose the amount."""
+        if self.fund_gate is None or (intent.metadata or {}).get("manual_size_usd"):
+            return None, usd, []
+        try:
+            scale_out = True
+            if self.controllers is not None:
+                scale_out = bool(self.controllers.get(str(intent.strategy_id or "unknown")).get("scale_out", False))
+            return self.fund_gate.check(self.current_nav, intent.symbol, intent.entry_price, intent.take_profit, usd,
+                                        open_positions, stop_distance, self.fixed_risk_fraction, self.fund_test_mode,
+                                        scale_out, self.fund_coins)
+        except Exception as exc:                              # never let the profile itself block trading
+            logger.warning("[%s] fund profile check failed: %s", self.name, exc)
+            return None, usd, []
 
     async def venue_gap_reason(self, intent) -> Optional[str]:
         """Network call, so it runs in a thread. Applies to operator orders too: they would trip the same halt."""
@@ -636,25 +671,16 @@ class RiskBot(BaseBot):
         # Fund-size profile: the same trade is fitted to how much money the fleet trades (fewer, larger positions for a
         # small account; liquidity caps, lower risk per trade and no trades whose target is too close to their costs
         # for a large one). Veto / shrink only; the operator's limits below still apply.
-        if self.fund_gate is not None and not manual_usd:
-            try:
-                scale_out = True
-                if self.controllers is not None:
-                    scale_out = bool(self.controllers.get(str(intent.strategy_id or "unknown")).get("scale_out", False))
-                f_why, f_cap, f_notes = self.fund_gate.check(
-                    self.current_nav, intent.symbol, entry, intent.take_profit, approved_usd,
-                    0 if self.position_limit_lifted else sum(1 for s in taken if s != intent.symbol), stop_distance_pct,
-                    self.fixed_risk_fraction, self.fund_test_mode, scale_out, self.fund_coins)
-            except Exception as exc:                          # never let the profile itself block trading
-                logger.warning("[%s] fund profile check failed: %s", self.name, exc)
-                f_why, f_cap, f_notes = None, approved_usd, []
-            if f_why:
-                veto_reasons.append(f_why)
-            elif f_cap < approved_usd:
-                logger.info("[%s] %s fund profile: $%.2f -> $%.2f (%s)", self.name, intent.symbol, approved_usd, f_cap,
-                            "; ".join(f_notes) or "order share")
-                approved_usd = f_cap
-                approved_qty = min(approved_qty, approved_usd / entry)
+        f_why, f_cap, f_notes = self._fund_check(
+            intent, approved_usd, 0 if self.position_limit_lifted else sum(1 for s in taken if s != intent.symbol),
+            stop_distance_pct)
+        if f_why:
+            veto_reasons.insert(1 if gap else 0, f_why)      # before the debate it may have skipped, like the gap above
+        elif f_cap < approved_usd:
+            logger.info("[%s] %s fund profile: $%.2f -> $%.2f (%s)", self.name, intent.symbol, approved_usd, f_cap,
+                        "; ".join(f_notes) or "order share")
+            approved_usd = f_cap
+            approved_qty = min(approved_qty, approved_usd / entry)
 
         # Enforce advertised notional limits in fixed-fractional mode too.
         # Round down so precision handling never increases approved exposure.
@@ -706,7 +732,7 @@ class RiskBot(BaseBot):
         risk_usd = approved_qty * abs(entry-stop)
         if not math.isfinite(approved_qty) or approved_qty <= 0:
             veto_reasons.append('INVALID_SIZE: No positive size within limits.')
-        elif approved_usd < (min_order := float(os.environ.get("ZILLERS_MIN_ORDER_USDT", "5"))):
+        elif approved_usd < (min_order := _min_order()):
             # Binance spot refuses orders below its NOTIONAL minimum (5 USDT on most pairs); a paper fill the
             # exchange would never accept is not simulated either.
             veto_reasons.append(f"BELOW_MIN_ORDER: ${approved_usd:.2f} is below the exchange minimum of ${min_order:.2f} "

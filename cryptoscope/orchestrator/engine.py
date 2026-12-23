@@ -78,7 +78,7 @@ class OrchestratorEngine:
             __import__("cryptoscope.learning.guard", fromlist=["LessonGuard"]).LessonGuard(self.work_dir / "lessons.json"),
         )
         # The debate bot runs the risk bot's deterministic pre-checks (already held, max positions, loss breakers,
-        # protections, market filters) BEFORE the slow LLM debate. It was created first and never got the risk bot,
+        # protections, market filters, fees) BEFORE the slow LLM debate. It was created first and never got the risk bot,
         # so every intent was debated (~8 s of CPU LLM each) and only then vetoed.
         self.debate_bot.risk_bot = self.risk_bot
         # TESTNET (test money): ACTIVE lessons halve the size instead of vetoing, so the fleet trades and the lessons

@@ -126,7 +126,7 @@ flowchart TD
     A[A candle closes] --> B{{Buy signal from the trend<br/>bot or a promoted<br/>Lab strategy?}}
     B -->|no| W[Wait for the next candle]
     B -->|yes| C[Set entry, stop, target<br/>and time limit]
-    C --> D{{Quick checks: coin held,<br/>loss limits, funding,<br/>delisting, testnet price}}
+    C --> D{{Quick checks: coin held,<br/>loss limits, fees, funding,<br/>delisting, testnet price}}
     D -->|fail| X[No trade.<br/>The reason is saved]
     D -->|pass| E{{AI debate: bull, bear<br/>and risk views, plus news<br/>and market analysts}}
     E -->|reject, veto, timeout<br/>or unclear answer| X

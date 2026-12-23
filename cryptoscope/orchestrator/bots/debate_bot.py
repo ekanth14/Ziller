@@ -65,8 +65,10 @@ class DebateBot(BaseBot):
         elif isinstance(event, TradeIntent):
             await self._deliberate_intent(event)
 
-    def _check_risk_pre_conditions(self, intent: TradeIntent) -> Tuple[bool, List[str]]:
+    async def _check_risk_pre_conditions(self, intent: TradeIntent) -> Tuple[bool, List[str]]:
         """Verify deterministic risk constraints before launching expensive LLM debate."""
+        if self.risk_bot and hasattr(self.risk_bot, "pre_trade_risk"):
+            return await self.risk_bot.pre_trade_risk(intent)
         if self.risk_bot and hasattr(self.risk_bot, "check_pre_trade_risk"):
             return self.risk_bot.check_pre_trade_risk(intent)
         stop_dist = abs(intent.entry_price - intent.stop_loss) / (intent.entry_price or 1.0)
@@ -250,7 +252,7 @@ class DebateBot(BaseBot):
         """Run risk pre-checks before LLM debate on TradeIntent."""
         if (intent.metadata or {}).get("manual"):
             return          # operator order: CommandBot supplies the verdict; RiskBot still applies hard limits
-        passed, reasons = self._check_risk_pre_conditions(intent)
+        passed, reasons = await self._check_risk_pre_conditions(intent)
         if passed and getattr(self.risk_bot, "venue_gap", None) is not None:
             gap = await self.risk_bot.venue_gap_reason(intent)
             if gap:

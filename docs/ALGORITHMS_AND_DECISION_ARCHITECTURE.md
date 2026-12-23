@@ -486,6 +486,13 @@ The proofs first found three gaps in RiskBot. They were closed on 2026-12-23 and
 * **Strategy budget.** The edge multiplier (up to 2x) came after the budget had cut the size, so such a strategy could get up to twice what its `budget_pct` had room for. The edge now comes first and the budget cuts after it.
 * **Orders waiting to fill.** With one place free, two trades could both be approved before the first was filled. An approved buy now takes its place at once (`RiskBot.pending`): it counts as a position, a daily entry, strategy budget, open risk and a held coin. The place is free again when the order is refused, fails or expires. ExecutionBot says which orders still rest in the book (`entry_is_working`); only paper maker entries do, for `maker_wait_s` seconds.
 
+**What is checked before the AI debate** (`RiskBot.pre_trade_risk`, since 2026-12-23). A debate takes about 10 s, so ideas that a fixed rule refuses anyway are refused first:
+
+* **Fees.** The fund rule (`fund_profile.check`) is asked about the smallest order the exchange takes. Costs only grow with the size, so this can only refuse a trade that the final decision would refuse too. On 2026-12-23, 12 of the TESTNET fleet's 16 debates were about such ideas. The final decision still applies the rule to the real size.
+* **Market filters** (§16.2) ask Binance in a background thread. They used to run inside the trading loop, which stood still for 2 to 3 s while stops and price checks waited. All other rules are read after that wait.
+
+`tests/test_faster_decisions.py` compares the early and the final answer on 1,500 random trades.
+
 ### 10.7 Execution model
 
 Paper/software modes charge 0.1% per side and 0.05% slippage. Testnet mode places real testnet orders, accounts actual fills and commissions, and keeps an exchange-side protective stop; uncertain entries are reconciled and protection is repaired by `execution/lifecycle.py`.
@@ -707,6 +714,8 @@ Neither point-in-time run has 100 out-of-sample entries, so neither passes.
 * scikit-learn's tree models are blocked by Application Control, so LightGBM is used instead.
 
 ### 16.2 Market filters — `cryptoscope/quant/market_filters.py` (RiskBot, veto-only, fail open)
+
+The trading loop asks them in a background thread, so a slow answer from Binance never delays a stop.
 
 * **Funding filter (on):** vetoes a new long when the coin's Binance USD-M perpetual funding is above **+0.05% per 8 h**.
   * Data comes from the public `fapi/v1/premiumIndex` endpoint (no key needed).
