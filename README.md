@@ -463,7 +463,7 @@ The 3% daily loss and 10% drawdown limits are fixed in the code and cannot be ch
 | **OCaml** | A second version of the risk governor, compared with Python in the start-up self-test |
 | **AnTT** (from Anthropic's Rattle) | Machine-checked proofs about models of the risk governor and of RiskBot, which decides fleet orders |
 
-The native parts are optional. Build them with `python rust/build.py` and `python native/build.py`. The OCaml check covers the risk governor only. The proofs cover RiskBot too, and a test compares their model with the real RiskBot. [Three known gaps](docs/ALGORITHMS_AND_DECISION_ARCHITECTURE.md) are listed in section 10.6.
+The native parts are optional. Build them with `python rust/build.py` and `python native/build.py`. The OCaml check covers the risk governor only. The proofs cover RiskBot too, and a test compares their model with the real RiskBot. They first found three gaps in RiskBot, which are now closed. Section 10.6 of the [architecture guide](docs/ALGORITHMS_AND_DECISION_ARCHITECTURE.md) explains them.
 
 **Accounts.** Passwords are hashed with scrypt. Five failed sign-ins lock an account for up to 15 minutes. The server listens only on the computer it runs on, unless you start it with `--host`.
 
@@ -475,7 +475,7 @@ The native parts are optional. Build them with `python rust/build.py` and `pytho
 .venv\Scripts\python -m pytest -q
 ```
 
-There are 1,479 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
+There are 1,500 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
 
 ## Documentation
 

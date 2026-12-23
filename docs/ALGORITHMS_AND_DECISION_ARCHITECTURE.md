@@ -428,6 +428,8 @@ Rattle programs are not used. Its compiler builds only on Linux with 32 GB of me
 
 Breaker state persists across restarts (daily figures only within the same UTC day).
 
+An approved buy counts from the moment it is approved, not from its fill, so orders waiting to fill are part of the open positions, the daily entries, the correlation cap and the open risk (section 10.6).
+
 ### 10.2 Protections — `execution/protections.py` (freqtrade-inspired)
 
 | Guard | Default behaviour |
@@ -465,18 +467,18 @@ A strongly-typed re-implementation of `check_pre_trade` run **beside** the Pytho
 
 `rattle/risk_gate/src/RiskBot.antt` does the same for **RiskBot**, which decides the fleet's orders. The model follows `RiskBot._evaluate_risk` gate by gate, sizing included, and the events that change its books. The outside opinions (AI verdict, meta-label, lessons, strategy settings, fund profile, protections, testnet price) are free inputs, so the theorems hold whatever they answer. Proved:
 
-* Nothing is approved while the emergency halt or the drawdown breaker is on, at the drawdown limit, or while the day's closed trades are at the daily-loss limit.
-* No order is larger than the order limit, a coin never gets more than the coin limit, and if every stop is hit the loss stays within the open-risk limit. An operator's typed amount obeys the same limits. A strategy with a proven edge may use the larger edge limit.
+* Nothing is approved while the emergency halt, the drawdown breaker or the daily-loss breaker is on, or at the drawdown limit or the daily-loss limit itself. A day that reached its loss limit stays closed until the next one, whatever is won back.
+* No order is larger than the order limit, a coin never gets more than the coin limit, and if every stop is hit the loss stays within the open-risk limit. An operator's typed amount obeys the same limits. A strategy with a proven edge may use the larger edge limit, but never more than its own budget has room for.
 * An approved trade is one that nobody objected to. The AI can only block: what passes with its opinion also passes without it, at the same size.
-* After any run of events, the drawdown breaker is still on once it was on, the peak has not fallen, and there are never more positions or daily entries than the limits allow.
+* After any run of events, the drawdown breaker is still on once it was on, the peak has not fallen, and there are never more positions or daily entries than the limits allow, not even if every order that waits is filled.
 
-`tests/test_riskbot_proofs.py` puts 800 random trades and 150 random runs of events through both the real RiskBot and the model and compares every answer; it is skipped where AnTT is not built. The model has no NaN: a NaN account value makes `_evaluate_risk` raise, so nothing is sent, but a NaN in the day's closed profit passes the daily-loss check.
+`tests/test_riskbot_proofs.py` puts 800 random trades and 150 random runs of events through both the real RiskBot and the model and compares every answer; it is skipped where AnTT is not built. The model has no NaN: a NaN account value makes `_evaluate_risk` raise, so nothing is sent, and a NaN in the day's closed profit counts as a reached daily-loss limit.
 
-Three gaps came out of it. They are proved in the file too, so that nobody relies on what does not hold:
+The proofs first found three gaps in RiskBot. They were closed on 2026-12-23 and the file now proves the opposite of each; `tests/test_riskbot_gaps.py` checks the code itself:
 
-* **Daily-loss breaker.** Only the check before the AI debate asks it; the final decision looks at the day's profit instead. If the breaker trips during a debate and a profit then lifts the day back above the limit, that one trade still passes.
-* **Strategy budget.** The edge multiplier (up to 2x) is applied after the budget has cut the size, so such a strategy can get up to twice what its `budget_pct` has room for. The order, coin and open-risk limits still hold.
-* **Orders waiting to fill.** Approved orders that are not filled yet are not counted. With one place free, two trades can both be approved. This matters most for paper maker entries, which can rest for a minute.
+* **Daily-loss breaker.** Only the check before the AI debate asked it, so one trade could still pass if the breaker tripped during a debate and a later profit lifted the day back above the limit. The final decision asks it now too.
+* **Strategy budget.** The edge multiplier (up to 2x) came after the budget had cut the size, so such a strategy could get up to twice what its `budget_pct` had room for. The edge now comes first and the budget cuts after it.
+* **Orders waiting to fill.** With one place free, two trades could both be approved before the first was filled. An approved buy now takes its place at once (`RiskBot.pending`): it counts as a position, a daily entry, strategy budget, open risk and a held coin. The place is free again when the order is refused, fails or expires. ExecutionBot says which orders still rest in the book (`entry_is_working`); only paper maker entries do, for `maker_wait_s` seconds.
 
 ### 10.7 Execution model
 

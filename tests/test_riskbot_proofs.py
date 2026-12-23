@@ -60,7 +60,7 @@ def test_every_proof_is_accepted(verdict):
 # ---------------------------------------------------------------- the same question for the bot and for the model
 LIMITS = ("daily_loss_bps drawdown_bps max_positions max_entries order_bps coin_bps edge_order_bps open_risk_bps "
           "min_stop_bps min_order min_floor floor_on enforce_verdict lessons_shrink_only caution_bps").split()
-BOOK = "halted breaker latched initial nav peak won lost entries positions".split()
+BOOK = "halted breaker latched initial nav peak won lost entries positions waiting".split()
 TRADE = ("buy prices_ok held held_usd open_risk correlated stop_bps wanted dust manual verdict_ok meta_veto venue_gap "
          "locked lesson_veto lesson_bps controller_veto controller_room edge fund_veto fund_room flow_bps meme_bps "
          "shaved").split()
@@ -137,6 +137,8 @@ def _bot(lim, book, monkeypatch):
     bot.current_nav, bot.peak_nav = book["nav"] / 100, book["peak"] / 100
     bot.daily_realized_pnl, bot.daily_entries = (book["won"] - book["lost"]) / 100, book["entries"]
     bot.daily_loss_circuit_breaker, bot.drawdown_circuit_breaker = book["breaker"], book["latched"]
+    bot.resting = set()                       # approved orders that ExecutionBot still works on, by intent id
+    bot.entry_working = bot.resting.__contains__
     return bot
 
 
@@ -146,15 +148,22 @@ def _open(bot, symbol, usd, stop=97.0):
         bot.open_positions[symbol]["stop"] = stop
 
 
+def _wait(bot, symbol, usd, stop=97.0):
+    bot.resting.add(symbol)
+    bot.pending[symbol] = {"intent_id": symbol, "strategy": "s", "sending": False, "quantity": usd / 100, "entry": 100.0,
+                           "usd_value": float(usd), "stop": stop}
+
+
 def _trade(rnd, bot, symbol):
     """A random trade as the model sees it; the parts that follow from the bot's books are read off the bot."""
     no = rnd.choice([None] * 14 + OBJECTIONS)         # at most one, so each is seen to block on its own
-    others = [p for s, p in bot.open_positions.items() if s != symbol]
-    t = {"buy": no != "buy", "prices_ok": no != "prices_ok", "held": symbol in bot.open_positions,
-         "held_usd": round(bot.open_positions.get(symbol, {}).get("usd_value", 0) * 100),
+    taken = {**bot.pending, **bot.open_positions}
+    others = [p for s, p in taken.items() if s != symbol]
+    t = {"buy": no != "buy", "prices_ok": no != "prices_ok", "held": symbol in taken,
+         "held_usd": round(taken.get(symbol, {}).get("usd_value", 0) * 100),
          "open_risk": round(sum(p["usd_value"] * ((100 - p["stop"]) if p.get("stop") else 2) for p in others)),
          "correlated": any(bot.correlation_matrix.get(symbol, {}).get(s, 0) >= bot.correlation_cap
-                           for s in bot.open_positions),
+                           for s in taken),
          "stop_bps": rnd.choice([40, 50, 100, 300, 300, 800, 2000]), "dust": 10, "manual": rnd.random() < 0.2,
          "verdict_ok": no != "verdict_ok", "meta_veto": no == "meta_veto", "venue_gap": no == "venue_gap",
          "locked": no == "locked", "lesson_veto": no == "lesson_veto",
@@ -179,7 +188,7 @@ def _stop(t):
 
 
 def _decide(bot, t, symbol, monkeypatch):
-    """(approved, cents) from RiskBot itself."""
+    """(approved, cents) from RiskBot itself. An approved order rests in the book until the test ends it."""
     from cryptoscope.agents import decision_models
     from cryptoscope.desk import meme_coins
     monkeypatch.setattr(decision_models, "veto_reason", lambda meta: "META" if t["meta_veto"] else None)
@@ -198,6 +207,8 @@ def _decide(bot, t, symbol, monkeypatch):
 
     async def emit(event):
         sent.append(event)
+        if isinstance(event, RiskDecision) and event.decision == "APPROVED":
+            bot.resting.add(event.intent_id)
     bot.emit = emit
     bot.cached_intents[it.intent_id] = it
     asyncio.run(bot._evaluate_risk(DebateResult(intent_id=it.intent_id, symbol=symbol,
@@ -211,7 +222,7 @@ def _decide(bot, t, symbol, monkeypatch):
 def _ask(answers, helpers):
     """Put the model a list of questions; every answer is a whole number."""
     text = ("from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌\nfrom risk_gate.RiskBot use Book, Limits, Trade, approved, ask, "
-            "close_lost, close_won, done, mark, new_day, run, size, then_\nfrom std.Bool use Bool, cond, false, true\n"
+            "close_lost, close_won, done, ended, filled, mark, new_day, run, size, then_\nfrom std.Bool use Bool, cond, false, true\n"
             "from std.List use List, [], ◌++◌, ◌∷◌\n\n" + helpers + "\nanswers : List ℕ\nanswers =\n  "
             + "\n  ++ ".join(answers) + "\n")
     code, out = _antt("--ask", stdin=text)
@@ -229,12 +240,16 @@ def test_the_model_decides_like_riskbot(verdict, monkeypatch):
         book = {"halted": rnd.random() < 0.02, "breaker": rnd.random() < 0.05, "latched": rnd.random() < 0.02,
                 "initial": nav, "nav": nav, "peak": rnd.choice([nav, nav, nav, nav * 10 // 9 + 1, nav * 105 // 100]),
                 "won": rnd.choice([0, 0, cap]), "lost": rnd.choice([0, 0, 0, 0, cap // 2, cap - 1, cap, cap + 1]),
-                "entries": rnd.choice([0, 0, 0, 1, 1, lim["max_entries"]]), "positions": 0}
+                "entries": rnd.choice([0, 0, 0, 1, 1, lim["max_entries"]]), "positions": 0, "waiting": 0}
         bot = _bot(lim, book, monkeypatch)
         symbol = rnd.choice([COIN, COIN, COIN, "ETHUSDT"])
         for s in rnd.sample(["BTCUSDT", "XRPUSDT", "DOTUSDT", symbol], rnd.choice([0, 0, 0, 1, 1, 2, 3])):
-            _open(bot, s, rnd.randrange(1, max(2, nav // 1000)), rnd.choice([97.0, 99.0, None]))
-        book["positions"] = len(bot.open_positions)
+            usd = rnd.randrange(1, max(2, nav // 1000))
+            if rnd.random() < 0.4:
+                _wait(bot, s, usd, rnd.choice([97.0, 99.0]))
+            else:
+                _open(bot, s, usd, rnd.choice([97.0, 99.0, None]))
+        book["positions"], book["waiting"] = len(bot.open_positions), len(bot.pending)
         t = _trade(rnd, bot, symbol)
         real.append((_decide(bot, t, symbol, monkeypatch), lim, book, t))
         asked.append(f"answer {_record(LIMITS, lim)} {_record(BOOK, book)} {_record(TRADE, t)}")
@@ -256,24 +271,32 @@ def test_the_model_decides_like_riskbot(verdict, monkeypatch):
 
 
 def test_the_model_keeps_the_books_like_riskbot(verdict, monkeypatch):
-    rnd, asked, real = random.Random(7), [], []
+    rnd, asked, real, crowded = random.Random(7), [], [], 0
     for i in range(150):
         lim, nav = _limits(rnd), rnd.choice([100000, 1000000])
         book = {"halted": False, "breaker": False, "latched": False, "initial": nav, "nav": nav, "peak": nav, "won": 0,
-                "lost": 0, "entries": 0, "positions": 0}
+                "lost": 0, "entries": 0, "positions": 0, "waiting": 0}
         bot, events, coins = _bot(lim, book, monkeypatch), [], 0
-        for _ in range(14):
-            kind = rnd.choice(["ask", "ask", "ask", "ask", "win", "loss", "loss", "mark", "mark", "day"])
+        for _ in range(20):
+            kind = rnd.choice(["ask"] * 6 + ["fill"] * 4 + ["end", "win", "loss", "loss", "loss", "mark", "mark", "day"])
             if kind == "ask":
                 coins += 1
                 symbol = f"C{coins}USDT"
                 t = _trade(rnd, bot, symbol)
-                ok, cents = _decide(bot, t, symbol, monkeypatch)
-                if ok and t["buy"]:
-                    bot._handle_fill(Fill(symbol=symbol, side="BUY", quantity=cents / 1e4, executed_price=100.0))
+                crowded += len(bot.open_positions) < lim["max_positions"] <= len(bot.open_positions) + len(bot.pending)
+                ok, _ = _decide(bot, t, symbol, monkeypatch)
+                assert (symbol in bot.pending) == (ok and t["buy"])
                 events.append(f"ask {_record(TRADE, t)}")
+            elif kind == "fill" and bot.pending:
+                symbol, order = rnd.choice(list(bot.pending.items()))
+                bot._handle_fill(Fill(symbol=symbol, side="BUY", quantity=order["quantity"], executed_price=100.0))
+                events.append("filled")
+            elif kind == "end" and bot.pending:
+                bot.resting.discard(rnd.choice(list(bot.pending.values()))["intent_id"])
+                bot._taken()
+                events.append("ended")
             elif kind in ("win", "loss") and bot.open_positions:
-                usd = rnd.randrange(1, nav // 40)
+                usd = rnd.randrange(1, nav // (40 if kind == "win" else 20))
                 bot._handle_position_closed(PositionClosed(symbol=rnd.choice(list(bot.open_positions)),
                                                            pnl_usd=(usd if kind == "win" else -usd) / 100))
                 events.append(f"{'close_won' if kind == 'win' else 'close_lost'} {usd}")
@@ -290,13 +313,15 @@ def test_the_model_keeps_the_books_like_riskbot(verdict, monkeypatch):
             run = f"(then_ ({e}) {run})"
         asked.append(f"books (run {_record(LIMITS, lim)} {run} {_record(BOOK, book)})")
         pnl = round(bot.daily_realized_pnl * 100)
-        real.append([len(bot.open_positions), bot.daily_entries, round(bot.current_nav * 100), round(bot.peak_nav * 100),
-                     int(bot.drawdown_circuit_breaker), int(bot.daily_loss_circuit_breaker), pnl, events])
-    got = _ask(asked, "bit : Bool → ℕ\nbit x = cond x 1 0\n\nbooks : Book → List ℕ\nbooks b = b.positions ∷ b.entries ∷ "
-                      "b.nav ∷ b.peak ∷ bit b.latched ∷ bit b.breaker ∷ b.won ∷ b.lost ∷ []\n")
-    assert len(got) == 8 * len(real)
+        real.append([len(bot.open_positions), len(bot.pending), bot.daily_entries, round(bot.current_nav * 100),
+                     round(bot.peak_nav * 100), int(bot.drawdown_circuit_breaker), int(bot.daily_loss_circuit_breaker),
+                     pnl, events])
+    got = _ask(asked, "bit : Bool → ℕ\nbit x = cond x 1 0\n\nbooks : Book → List ℕ\nbooks b = b.positions ∷ b.waiting ∷ "
+                      "b.entries ∷ b.nav ∷ b.peak ∷ bit b.latched ∷ bit b.breaker ∷ b.won ∷ b.lost ∷ []\n")
+    assert len(got) == 9 * len(real)
     for i, (*bot_books, pnl, events) in enumerate(real):
-        *model, won, lost = got[8 * i:8 * i + 8]
+        *model, won, lost = got[9 * i:9 * i + 9]
         assert model == bot_books and won - lost == pnl, (i, bot_books, pnl, model, won - lost, events)
-    tripped = [sum(bool(r[k]) for r in real) for k in (0, 4, 5)]      # open positions, drawdown breaker, daily breaker
+    # open positions, waiting orders, drawdown breaker, daily breaker, and trades that only a waiting order kept out
+    tripped = [sum(bool(r[k]) for r in real) for k in (0, 1, 5, 6)] + [crowded]
     assert min(tripped) >= 5, tripped

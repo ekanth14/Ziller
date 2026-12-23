@@ -118,6 +118,8 @@ class OrchestratorEngine:
         )
         # same controllers as RiskBot: per-strategy scale-out switch set by the learning agent (learning/adapt.py)
         self.execution_bot.controllers = self.risk_bot.controllers
+        # an approved order that still rests in the book keeps its place in RiskBot's limits
+        self.risk_bot.entry_working = self.execution_bot.entry_is_working
         if self.mode == "TESTNET":
             self.risk_bot.venue_gap = self.execution_bot.testnet_gap_reason
         self.journal_bot = JournalBot(

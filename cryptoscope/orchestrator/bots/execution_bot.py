@@ -100,6 +100,8 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         self.maker_unfilled = 0
         self._maker_pending: set = set()
         self._maker_filled: Dict[str, float] = {}
+        # Approved entries still resting in the book, by intent id. RiskBot keeps their place until they fill or expire.
+        self.working_entries: Dict[str, "asyncio.Future[None]"] = {}
 
         # Binance Spot Testnet client for TESTNET mode
         self.binance_client = BinanceTestnetClient(
@@ -367,6 +369,11 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         elif isinstance(event, MarketUpdate):
             await self._check_position_exits(event)
 
+    def entry_is_working(self, intent_id: str) -> bool:
+        """True while an approved entry can still fill after the approval call returned (a resting maker order)."""
+        task = self.working_entries.get(intent_id)
+        return task is not None and not task.done()
+
     async def _rest_maker_entry(self, risk, intent, symbol: str, limit: float) -> None:
         """Rest a paper limit buy at the best bid; enter only if the market trades through it in time (Hummingbot idea)."""
         from cryptoscope.execution.fill_model import wait_for_maker
@@ -464,7 +471,9 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                     logger.warning("[%s] No book for %s: maker entry skipped", self.name, symbol)
                     return
                 self._maker_pending.add(symbol)
-                asyncio.ensure_future(self._rest_maker_entry(risk, intent, symbol, quote[0]))
+                resting = asyncio.ensure_future(self._rest_maker_entry(risk, intent, symbol, quote[0]))
+                self.working_entries[intent.intent_id] = resting
+                resting.add_done_callback(lambda _: self.working_entries.pop(intent.intent_id, None))
                 return
             if prefilled is None and self.fill_realism and self.mode == "PAPER" and self.book is not None:
                 from cryptoscope.execution.fill_model import depth_fill, market_fill, spread_ok

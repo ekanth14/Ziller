@@ -123,6 +123,11 @@ class RiskBot(BaseBot):
         self.drawdown_circuit_breaker: bool = False
         self.closed_trades_count: int = 0
         self.open_positions: Dict[str, Dict[str, Any]] = {}
+        # Approved buys that have not filled yet, by symbol. They take a place, a daily entry, budget and open risk like
+        # a position, so two trades decided at the same time cannot both use the last of a limit.
+        self.pending: Dict[str, Dict[str, Any]] = {}
+        # set by the engine: ExecutionBot.entry_is_working(intent_id), True while an approved order can still fill
+        self.entry_working: Optional[Callable[[str], bool]] = None
         self.cached_intents: Dict[str, TradeIntent] = {}
 
         # High-correlation matrix for major crypto assets
@@ -214,8 +219,9 @@ class RiskBot(BaseBot):
         if not self._valid_prices(intent):
             return False, ['INVALID_PRICES: Finite positive prices and a protective stop are required.']
 
-        if self.daily_loss_circuit_breaker:
-            veto_reasons.append("DAILY_LOSS_LIMIT: Circuit breaker active.")
+        lost = self._daily_loss_reason()
+        if lost:
+            veto_reasons.append(lost)
 
         cap = self._entry_cap_reason(intent)
         if cap:
@@ -236,10 +242,11 @@ class RiskBot(BaseBot):
         if self.drawdown_circuit_breaker:
             veto_reasons.append(f"MAX_DRAWDOWN: Drawdown ({current_drawdown_pct*100:.1f}%) exceeds limit.")
 
-        if len(self.open_positions) >= self.max_open_positions and intent.symbol not in self.open_positions:
-            veto_reasons.append(f"MAX_OPEN_POSITIONS: Already holding {len(self.open_positions)} positions.")
+        taken = self._taken()
+        if len(taken) >= self.max_open_positions and intent.symbol not in taken:
+            veto_reasons.append(f"MAX_OPEN_POSITIONS: Already holding {len(taken)} positions (orders waiting to fill included).")
 
-        for open_sym in self.open_positions:
+        for open_sym in taken:
             corr = self.correlation_matrix.get(intent.symbol, {}).get(open_sym, 0.0)
             if corr >= self.correlation_cap:
                 veto_reasons.append(f"CORRELATION_CAP: Correlation {corr:.2f} with {open_sym} exceeds {self.correlation_cap}.")
@@ -272,8 +279,24 @@ class RiskBot(BaseBot):
         return out
 
     def _already_held_reason(self, intent) -> Optional[str]:
-        if intent.direction == "BUY" and intent.symbol in self.open_positions:
-            return f"ALREADY_IN_POSITION: {intent.symbol} is already held; one position per coin."
+        if intent.direction == "BUY" and intent.symbol in self._taken():
+            state = "is already held" if intent.symbol in self.open_positions else "has an order waiting to fill"
+            return f"ALREADY_IN_POSITION: {intent.symbol} {state}; one position per coin."
+        return None
+
+    def _taken(self) -> Dict[str, Dict[str, Any]]:
+        """Every coin that takes a place: open positions and approved buys that can still fill."""
+        for sym, order in list(self.pending.items()):
+            if not order["sending"] and not (self.entry_working and self.entry_working(order["intent_id"])):
+                del self.pending[sym]            # it ended without a fill: refused, failed or expired
+        return {**self.pending, **self.open_positions}
+
+    def _daily_loss_reason(self) -> Optional[str]:
+        """The breaker stays on until the next UTC day, also when a later profit brings the day back above the limit."""
+        limit = self.initial_nav * self.max_daily_loss_pct
+        if self.daily_loss_circuit_breaker or not self.daily_realized_pnl > -limit:      # an unknown (NaN) result blocks
+            return (f"DAILY_LOSS_LIMIT: The daily loss limit (${limit:.2f}) was reached; realized today "
+                    f"${self.daily_realized_pnl:.2f}. No new trades until 00:00 UTC")
         return None
 
     def seed_open_positions(self, positions: Dict[str, Dict[str, Any]]) -> None:
@@ -294,9 +317,10 @@ class RiskBot(BaseBot):
     def _entry_cap_reason(self, intent) -> Optional[str]:
         """Veto a NEW position once today's entry cap is used (adding to an open one is not an entry)."""
         self._roll_day()
-        if intent.direction == "BUY" and intent.symbol not in self.open_positions \
-                and self.daily_entries >= self.max_entries_per_day:
-            return (f"MAX_DAILY_TRADES: {self.daily_entries} new positions today "
+        taken = self._taken()
+        entries = self.daily_entries + sum(1 for sym in self.pending if sym not in self.open_positions)
+        if intent.direction == "BUY" and intent.symbol not in taken and entries >= self.max_entries_per_day:
+            return (f"MAX_DAILY_TRADES: {entries} new positions today "
                     f"(cap {self.max_entries_per_day}, ZILLERS_MAX_TRADES_PER_DAY).")
         return None
 
@@ -323,6 +347,7 @@ class RiskBot(BaseBot):
         """Track open position exposure."""
         sym = fill.symbol
         if fill.side == "BUY":
+            self.pending.pop(sym, None)          # from here on it counts as an open position
             if sym not in self.open_positions:
                 self._roll_day()
                 self.daily_entries += 1
@@ -422,6 +447,15 @@ class RiskBot(BaseBot):
         if gap:
             veto_reasons.insert(0, gap)      # first: the Live page shows it instead of the debate it skipped
 
+        lv: Dict[str, Any] = {"veto": False, "size_mult": 1.0, "matched": []}
+        if self.lessons is not None:
+            try:
+                lv = await asyncio.to_thread(self.lessons.check, intent, debate)
+            except Exception as exc:
+                logger.warning("[%s] lesson check failed (%s); no lesson applied", self.name, type(exc).__name__)
+
+        # Nothing below may wait (no await) until the approved order has its place in self.pending. Otherwise another
+        # trade could be decided in between, and both would see the same free place.
         # Gate 1a: daily entry cap (re-checked here: fills may have landed during the debate)
         cap = self._entry_cap_reason(intent)
         if cap:
@@ -437,11 +471,6 @@ class RiskBot(BaseBot):
         # CAUTION lessons shrink the size below; nothing here can add or enlarge a trade. Unavailable -> no change.
         lesson_mult = 1.0
         if self.lessons is not None:
-            try:
-                lv = await asyncio.to_thread(self.lessons.check, intent, debate)
-            except Exception as exc:
-                lv = {"veto": False, "size_mult": 1.0, "matched": []}
-                logger.warning("[%s] lesson check failed (%s); no lesson applied", self.name, type(exc).__name__)
             lesson_mult = min(1.0, max(0.0, float(lv.get("size_mult", 1.0))))
             if lv["veto"] and self.lessons_shrink_only:
                 from cryptoscope.learning.lessons import CAUTION_SIZE
@@ -454,11 +483,9 @@ class RiskBot(BaseBot):
                 logger.info("[%s] %s size x%.2f (lessons: %s)", self.name, intent.symbol, lesson_mult, "; ".join(lv["matched"])[:300])
 
         # Gate 2: Daily Loss Limit
-        max_daily_loss_usd = self.initial_nav * self.max_daily_loss_pct
-        if self.daily_realized_pnl <= -max_daily_loss_usd:
-            veto_reasons.append(
-                f"DAILY_LOSS_LIMIT: Realized daily loss (-${abs(self.daily_realized_pnl):.2f}) exceeds limit (-${max_daily_loss_usd:.2f})"
-            )
+        lost = self._daily_loss_reason()
+        if lost:
+            veto_reasons.append(lost)
 
         # Gate 3: Max Portfolio Drawdown
         current_drawdown_pct = (self.peak_nav - self.current_nav) / self.peak_nav
@@ -476,13 +503,14 @@ class RiskBot(BaseBot):
             veto_reasons.append(held)
 
         # Gate 4: Max Open Positions
-        if intent.symbol not in self.open_positions and len(self.open_positions) >= self.max_open_positions:
+        taken = self._taken()
+        if intent.symbol not in taken and len(taken) >= self.max_open_positions:
             veto_reasons.append(
-                f"MAX_POSITIONS: Active positions ({len(self.open_positions)}) reach maximum ({self.max_open_positions})"
+                f"MAX_POSITIONS: Positions and orders waiting to fill ({len(taken)}) reach maximum ({self.max_open_positions})"
             )
 
         # Gate 5: Correlation Cap
-        for open_sym in self.open_positions:
+        for open_sym in taken:
             if open_sym != intent.symbol:
                 corr = self.correlation_matrix.get(intent.symbol, {}).get(open_sym, 0.0)
                 if corr >= self.correlation_cap:
@@ -521,7 +549,7 @@ class RiskBot(BaseBot):
             approved_qty = approved_usd / entry
 
         # Gate 6: Per-Coin Exposure Cap
-        existing_exposure = self.open_positions.get(intent.symbol, {}).get("usd_value", 0.0)
+        existing_exposure = taken.get(intent.symbol, {}).get("usd_value", 0.0)
         max_coin_usd = self.current_nav * self.max_per_coin_pct
         if existing_exposure + approved_usd > max_coin_usd:
             # Scale down if possible, or veto if already at cap
@@ -533,17 +561,6 @@ class RiskBot(BaseBot):
             else:
                 approved_usd = remaining_room
                 approved_qty = min(approved_qty,approved_usd / entry)
-
-        # Strategy controller (Hummingbot V2 idea): per-strategy switch, coin list, position count and budget.
-        if self.controllers is not None:
-            by_strategy: Dict[str, Dict[str, float]] = {}
-            for s, p in self.open_positions.items():
-                by_strategy.setdefault(self.position_strategy.get(s, "unknown"), {})[s] = float(p.get("usd_value", 0.0))
-            why, cap = self.controllers.check(str(intent.strategy_id or "unknown"), intent.symbol, approved_usd,
-                                              self.current_nav, by_strategy)
-            if why:
-                veto_reasons.append(why)
-            approved_usd = min(approved_usd, cap) if not why else approved_usd
 
         # Edge sizer (learning/adapt.py, the operator's choice "grow with proven edge"): a strategy whose live trades
         # after fees show a statistically positive expectancy may grow up to edge_max_order_pct of NAV per order;
@@ -569,6 +586,19 @@ class RiskBot(BaseBot):
             # (mult x min(size, cap) <= min(mult x size, cap)).
             edge_cut = edge if edge < 1.0 else 1.0
 
+        # Strategy controller (Hummingbot V2 idea): per-strategy switch, coin list, position count and budget.
+        # After the edge sizer, so a proven edge can never grow a trade past its strategy's budget.
+        if self.controllers is not None:
+            by_strategy: Dict[str, Dict[str, float]] = {}
+            for s, p in taken.items():
+                owner = self.position_strategy.get(s, "unknown") if s in self.open_positions else p["strategy"]
+                by_strategy.setdefault(owner, {})[s] = float(p.get("usd_value", 0.0))
+            why, cap = self.controllers.check(str(intent.strategy_id or "unknown"), intent.symbol, approved_usd,
+                                              self.current_nav, by_strategy)
+            if why:
+                veto_reasons.append(why)
+            approved_usd = min(approved_usd, cap) if not why else approved_usd
+
         # Fund-size profile: the same trade is fitted to how much money the fleet trades (fewer, larger positions for a
         # small account; liquidity caps, lower risk per trade and no trades whose target is too close to their costs
         # for a large one). Veto / shrink only; the operator's limits below still apply.
@@ -579,7 +609,7 @@ class RiskBot(BaseBot):
                     scale_out = bool(self.controllers.get(str(intent.strategy_id or "unknown")).get("scale_out", False))
                 f_why, f_cap, f_notes = self.fund_gate.check(
                     self.current_nav, intent.symbol, entry, intent.take_profit, approved_usd,
-                    sum(1 for s in self.open_positions if s != intent.symbol), stop_distance_pct,
+                    sum(1 for s in taken if s != intent.symbol), stop_distance_pct,
                     self.fixed_risk_fraction, self.fund_test_mode, scale_out, self.fund_coins)
             except Exception as exc:                          # never let the profile itself block trading
                 logger.warning("[%s] fund profile check failed: %s", self.name, exc)
@@ -601,7 +631,7 @@ class RiskBot(BaseBot):
         if self.max_open_risk_pct > 0 and entry > 0:
             open_risk = sum(float(p.get("usd_value", 0.0)) * max(0.0, (float(p.get("entry") or 0) - float(p["stop"])) / float(p["entry"]))
                             if p.get("stop") and p.get("entry") else float(p.get("usd_value", 0.0)) * 0.02
-                            for s, p in self.open_positions.items() if s != intent.symbol)
+                            for s, p in taken.items() if s != intent.symbol)
             room = self.current_nav * self.max_open_risk_pct - open_risk
             if room <= 0:
                 veto_reasons.append(f"OPEN_RISK_CAP: open positions already risk ${open_risk:.2f} to their stops "
@@ -646,6 +676,10 @@ class RiskBot(BaseBot):
         if decision_status == "APPROVED":
             self._approved_strategy[intent.symbol] = str(intent.strategy_id or "unknown")
             self._approved_stop[intent.symbol] = float(stop)
+            if intent.direction == "BUY":
+                self.pending[intent.symbol] = {
+                    "intent_id": intent.intent_id, "strategy": self._approved_strategy[intent.symbol], "sending": True,
+                    "quantity": approved_qty, "entry": entry, "usd_value": approved_usd, "stop": float(stop)}
 
         decision = RiskDecision(
             intent_id=intent.intent_id,
@@ -669,7 +703,13 @@ class RiskBot(BaseBot):
             "[%s] Intent %s (%s) Risk Decision: %s (Size: $%.2f, Reasons: %s)",
             self.name, intent.intent_id, intent.symbol, decision_status, approved_usd, veto_reasons
         )
-        await self.emit(decision)
+        try:
+            await self.emit(decision)            # returns once ExecutionBot has filled, refused or placed the order
+        finally:
+            order = self.pending.get(intent.symbol)
+            if order is not None and order["intent_id"] == intent.intent_id:
+                order["sending"] = False
+            self._taken()                        # frees the place now, unless the order still rests in the book
 
     def get_health_details(self) -> Dict[str, Any]:
         return {
