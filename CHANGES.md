@@ -4,12 +4,17 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 127 · Fix 52 · Modification 15 · Deletion 23 · Docs 68 · Security 2 · Test 3
+Totals: Upgrade 127 · Fix 53 · Modification 15 · Deletion 23 · Docs 69 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **21:47 IST** · **Fix** · fix(scanner): leave out coins whose names the fleet cannot take (`df92e5d`, Ekanth B S)
+  - Files: +0 added · ~5 modified · −0 deleted
+  - Details: Binance lists two coins with Chinese names. The lower minimum volume let one into the coin list, and FleetManager refused the whole list, so START ALL failed with "Provide valid USDT symbols". The scanner now leaves such coins out and the Scanner page says why. The error names the coin if one still gets through. A test sends the scanner's list through the real FleetManager.
+- **21:38 IST** · **Docs** · docs: update CHANGES.md (`172f678`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **21:37 IST** · **Upgrade** · feat(terminal): add ZILLERS Terminal, a separate practice trading app (`33d3db6`, Ekanth B S)
   - Files: +18 added · ~1 modified · −0 deleted
   - Added: `docs/images/screen-terminal.webp`, `docs/superpowers/specs/2026-12-23-zillers-terminal-app-design.md`, `terminal_app/__init__.py`, `terminal_app/build.ps1`, `terminal_app/engine/__init__.py`, `terminal_app/engine/__main__.py`, `terminal_app/engine/account.py`, `terminal_app/engine/market.py` … and 10 more
