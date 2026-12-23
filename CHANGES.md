@@ -4,12 +4,18 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 123 · Fix 48 · Modification 15 · Deletion 23 · Docs 61 · Security 2 · Test 3
+Totals: Upgrade 123 · Fix 49 · Modification 15 · Deletion 23 · Docs 62 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **10:18 IST** · **Fix** · fix(risk): close the three RiskBot gaps that the proofs found (`29f923b`, Ekanth B S)
+  - Files: +1 added · ~7 modified · −0 deleted
+  - Added: `tests/test_riskbot_gaps.py`
+  - Details: The final decision asks the daily-loss breaker too, so a day that reached its limit stays closed until 00:00 UTC. An unreadable daily result blocks. The edge multiplier is applied before the strategy budget, so a proven edge can no longer grow a trade past its budget. An approved buy takes its place at once (RiskBot.pending) and counts as a position, daily entry, budget and open risk until it fills or ends. The Rattle model follows the new rules and now proves each gap closed.
+- **09:54 IST** · **Docs** · docs: update CHANGES.md (`af71350`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **09:54 IST** · **Fix** · fix(scanner): on TESTNET, pick only coins whose testnet price matches the real one (`9d8810e`, Ekanth B S)
   - Files: +1 added · ~5 modified · −0 deleted
   - Added: `tests/test_testnet_coin_choice.py`
