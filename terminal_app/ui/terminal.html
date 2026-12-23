@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>ZILLERS Terminal</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+<header id="strip">
+  <label for="cmd" class="away">Command line</label>
+  <input id="cmd" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Type a coin and a code, like BTC GP" autofocus>
+  <p id="practice"><b>Practice money</b> Real prices, no real orders</p>
+</header>
+<ul id="hints" aria-label="Codes that fit what you typed" hidden></ul>
+<main id="panels"></main>
+<footer>
+  <p id="news" role="status">Starting the engine in its sandbox</p>
+  <p id="money"></p>
+  <time id="clock"></time>
+</footer>
+<script>/*JS*/</script>
+</body>
+</html>

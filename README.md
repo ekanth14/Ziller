@@ -304,6 +304,7 @@ These panels are on the **Flow** page. They inform you and never open a trade. T
 | :--- | :--- |
 | **Dashboard** | Nine pages in the browser, in IST or UTC and in rupees or dollars |
 | **Desktop app** | The same dashboard in its own Windows window |
+| **ZILLERS Terminal** | A separate practice terminal for Windows. You type short codes, trade by hand with practice money at live prices, and it needs no server. [See below](#zillers-terminal) |
 | **AI assistants** | A read-only MCP server lets Claude and other assistants read your results. It cannot trade. Start it with `python -m cryptoscope.mcp` |
 | **Terminal view** | A read-only version for the command line. Install `requirements-research.txt`, then run `python -m cryptoscope.tui --url http://127.0.0.1:8900` |
 
@@ -415,6 +416,36 @@ Open <http://localhost:8900>, sign in, go to **System**, choose **PAPER** and pr
 
 Restore steps are in the [runbook](docs/RUNBOOK.md).
 
+### ZILLERS Terminal
+
+![ZILLERS Terminal: a command line above four panels with a Bitcoin chart, the order book, the biggest movers and a practice account](docs/images/screen-terminal.webp)
+
+A separate Windows app for practising by hand, worked from the keyboard. It shares no code, records or settings with ZILLERS, and it runs while ZILLERS is off.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File terminal_app\build.ps1
+```
+
+This installs it in `%USERPROFILE%\ZILLERS Terminal` and puts a shortcut on your desktop. Your practice account is kept in the `data` folder there, also when you build again.
+
+| Type | You get |
+| :--- | :--- |
+| `BTC GP 4H` | A price chart, from 1 minute to 1 week |
+| `ETH DES`, `BTC BOOK`, `BTC TAS`, `SOL HP` | Coin details, live order book, last trades, prices by day |
+| `ETH COMP BTC` | Two coins compared over 90 days |
+| `MOST`, `EQS CHG>5 VOL>10`, `W ADD SOL` | Biggest movers, a coin search, your watchlist |
+| `ECO` | Dates of US interest rate decisions, inflation and jobs reports |
+| `BTC BUY 50`, `BTC SELL ALL STOP 44000` | An order ticket. Press Enter again to send it |
+| `PORT`, `BLTR`, `RESET 5000` | Your positions, your orders, a fresh start |
+
+`F1` to `F4` pick a panel, `F5` makes it fill the window, and `HELP` lists every code.
+
+**Orders** fill at the live Binance order book with a 0.1% fee. Limit and stop orders are filled from finished one-minute prices, including the minutes that passed while the app was closed.
+
+**The sandbox:** the part that goes online and keeps your account runs in a Windows AppContainer, the sandbox of Microsoft Store apps. Windows blocks it from your files, from ZILLERS' keys and records, and from localhost. It opens no port and holds no keys. The app itself only allows three kinds of address: Binance's public prices, the Federal Reserve and FRED. If the sandbox can't start, the app doesn't start either.
+
+To remove it, delete that folder and the shortcut.
+
 ### Docker
 
 Fill in `.env` as above, in a folder of your choice ([template](.env.example)). With Ollama running on the same computer:
@@ -484,7 +515,7 @@ The native parts are optional. Build them with `python rust/build.py` and `pytho
 .venv\Scripts\python -m pytest -q
 ```
 
-There are 1,500 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
+There are 1,600 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
 
 ## Documentation
 

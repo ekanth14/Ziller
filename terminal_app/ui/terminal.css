@@ -1,0 +1,92 @@
+/* A ship's bridge at night: petrol panels, and saffron for one thing only, the place your keys go. */
+:root {
+  --deep: #071a20; --panel: #0b2229; --edge: #1d404a; --text: #e4eeeb; --quiet: #8fabac;
+  --keys: #f2b134; --up: #86dba6; --down: #ff8a75; --other: #7cc0ff;
+  font-family: Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; font-size: 14px; color: var(--text);
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { display: grid; grid-template-rows: auto 1fr auto; background: var(--edge); overflow: hidden;
+  font-variant-numeric: tabular-nums lining-nums; }
+.away { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* the command line */
+#strip { display: flex; align-items: center; background: var(--keys); color: var(--deep); }
+#cmd { flex: 1; min-width: 0; height: 52px; padding: 0 16px; border: 0; outline: 0; background: transparent; color: inherit;
+  font: 600 27px Bahnschrift, sans-serif; font-stretch: 80%; letter-spacing: .01em; text-transform: uppercase; caret-color: var(--deep); }
+#cmd::placeholder { color: #6b4d0c; font-weight: 400; text-transform: none; opacity: 1; }
+#practice { padding: 0 16px; text-align: right; line-height: 1.25; font-size: 13px; }
+#practice b { display: block; font-size: 15px; font-weight: 700; }
+#hints { position: absolute; top: 52px; left: 0; z-index: 5; width: min(520px, 100%); padding: 4px 0; list-style: none;
+  background: var(--deep); border: 1px solid var(--keys); border-top: 0; }
+#hints li { display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; padding: 5px 16px; cursor: pointer; }
+#hints li:first-child, #hints li:hover { background: #14343d; }
+#hints b { color: var(--keys); font-weight: 600; }
+#hints span:last-child { color: var(--quiet); }
+
+/* four panels */
+#panels { display: grid; grid-template-columns: 1.35fr 1fr; grid-template-rows: 1fr 1fr; gap: 1px; min-height: 0; }
+#panels.one { grid-template: 1fr / 1fr; }
+#panels.one .panel:not(.on) { display: none; }
+.panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
+.panel > header { display: flex; align-items: baseline; gap: 10px; padding: 5px 12px; background: var(--deep); color: var(--quiet); cursor: pointer; }
+.panel > header kbd { font: inherit; font-size: 12px; min-width: 16px; }
+.panel > header h2 { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.panel > header span { font-size: 12px; white-space: nowrap; }
+.panel.on > header, .panel.on > header h2 { background: var(--keys); color: var(--deep); }
+.panel > header .old { padding: 0 6px; background: var(--down); color: var(--deep); font-weight: 600; }
+.body { position: relative; flex: 1; min-height: 0; overflow: auto; scrollbar-color: var(--edge) transparent; scrollbar-width: thin; }
+.body canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.say { max-width: 60ch; padding: 14px 12px; line-height: 1.45; color: var(--quiet); }
+.say.wrong { color: var(--down); }
+.up { color: var(--up); } .down { color: var(--down); } .quiet { color: var(--quiet); }
+
+/* tables */
+table { width: 100%; border-collapse: collapse; font-stretch: 87%; }
+th { position: sticky; top: 0; z-index: 1; background: var(--panel); color: var(--quiet); font-weight: 400; font-size: 12.5px; }
+th, td { padding: 2px 12px; text-align: right; white-space: nowrap; line-height: 20px; }
+td { font-weight: 350; }
+th:first-child, td:first-child, .left { text-align: left; }
+td:first-child { font-weight: 600; }
+tr.go { cursor: pointer; }
+tbody tr:hover { background: #12313a; }
+caption { padding: 10px 12px 2px; text-align: left; font-weight: 600; }
+.two { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+
+/* order book: each row's bar is the money waiting up to that price */
+.book { display: grid; grid-template-columns: 1fr 1fr; }
+.book td, .book th { padding: 2px 10px; }
+.book tbody tr { --bar: color-mix(in srgb, var(--up) 20%, transparent); background: linear-gradient(to left, var(--bar) var(--full), transparent 0); }
+.book .asks tbody tr { --bar: color-mix(in srgb, var(--down) 20%, transparent); background: linear-gradient(to right, var(--bar) var(--full), transparent 0); }
+.book .bids td:first-child { font-weight: 350; }
+.book .bids td:last-child { font-weight: 600; }
+.share { display: flex; height: 22px; margin: 8px 12px; color: var(--deep); font-size: 12.5px; font-weight: 600; line-height: 22px; }
+.share > * { min-width: 0; padding: 0 8px; overflow: hidden; white-space: nowrap; }
+.share .b { background: var(--up); } .share .s { flex: 1; text-align: right; background: var(--down); }
+
+/* facts, tickets */
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 20px; padding: 12px; }
+.facts dt { color: var(--quiet); font-size: 12.5px; }
+.facts dd { font-size: 18px; font-weight: 600; font-stretch: 90%; }
+.ticket { padding: 14px 12px; }
+.ticket h3 { font-size: 30px; font-weight: 700; font-stretch: 80%; line-height: 1.1; }
+.ticket .facts { padding: 14px 0; }
+.ticket .say { padding-inline: 0; }
+.ticket button { padding: 9px 18px; border: 0; background: var(--keys); color: var(--deep); font: 600 16px Bahnschrift, sans-serif; cursor: pointer; }
+.ticket button:disabled { background: var(--edge); color: var(--quiet); cursor: default; }
+td button { padding: 1px 8px; border: 1px solid var(--edge); background: none; color: inherit; font: inherit; cursor: pointer; }
+td button:hover { border-color: var(--down); color: var(--down); }
+:focus-visible { outline: 2px solid var(--keys); outline-offset: 1px; }
+#cmd:focus-visible { outline: 0; }
+
+footer { display: flex; gap: 24px; align-items: center; padding: 5px 12px; background: var(--deep); font-size: 13px; }
+#news { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#clock { color: var(--quiet); }
+
+@media (max-width: 1000px) {
+  #practice { font-size: 0; }
+  .two { grid-template-columns: 1fr; }
+  .book :is(td, th):nth-child(2) { display: none; }
+}
