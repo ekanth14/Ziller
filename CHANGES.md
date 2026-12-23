@@ -4,12 +4,18 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 122 · Fix 47 · Modification 15 · Deletion 23 · Docs 59 · Security 2 · Test 3
+Totals: Upgrade 123 · Fix 47 · Modification 15 · Deletion 23 · Docs 60 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **09:21 IST** · **Upgrade** · feat(rattle): machine-checked proofs about RiskBot, compared with the real bot (`85dbdfe`, Ekanth B S)
+  - Files: +2 added · ~4 modified · −0 deleted
+  - Added: `rattle/risk_gate/src/RiskBot.antt`, `tests/test_riskbot_proofs.py`
+  - Details: The model follows RiskBot._evaluate_risk with its sizing, and the events that change its books. Proved: no order beyond the order, coin and open-risk limits, nothing past the loss breakers, the AI can only block. 800 random trades and 150 runs of events give the same answers in both. Three known gaps are proved and documented (section 10.6); RiskBot itself is unchanged.
+- **01:51 IST** · **Docs** · docs: update CHANGES.md (`019e122`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **01:51 IST** · **Docs** · docs: say exactly which Flow panels are compared with chance (`5ff389c`, Ekanth B S)
   - Files: +0 added · ~2 modified · −0 deleted
 - **01:50 IST** · **Docs** · docs: update CHANGES.md (`4a8cb41`, Ekanth B S)
