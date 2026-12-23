@@ -67,6 +67,38 @@ def test_one_strategy_may_hold_every_coin_of_the_list(tmp_path):
         c.update("trend_structure", {"max_positions": 101}, by="owner")
 
 
+def test_a_coin_with_an_unusual_name_does_not_stop_start_all(tmp_path, monkeypatch):
+    """23 Dec 21:40: Binance lists two coins with Chinese names. The lower minimum volume let one in and the fleet refused
+    the whole list ("Provide valid USDT symbols"). The scanner's list has to pass the real FleetManager."""
+    from unittest.mock import MagicMock
+    from cryptoscope.desk import fleet as fleet_module
+    from cryptoscope.desk.scanner import Autopilot, MarketScanner
+    monkeypatch.setattr(fc, "PATH", tmp_path / "coins.json")
+    started = []
+
+    def popen(args, **_):
+        started.append(args[args.index("--symbols") + 1:])
+        return MagicMock(pid=1, poll=lambda: None)
+    monkeypatch.setattr(fleet_module.subprocess, "Popen", popen)
+    coins = ["ADAUSDT", "\u725b\u6765USDT", "1000SATSUSDT", "SUSDT"]
+    prices = {s: {"last": 10.0, "bid": 10.0, "ask": 10.0} for s in coins}
+    scanner = MarketScanner(book_fetcher=None, tickers_fetcher=lambda: [_ticker(s) for s in coins],
+                            live_symbols=lambda: set(coins), testnet_symbols=lambda: set(coins), testnet_quotes=lambda: prices,
+                            klines_fetcher=lambda s, i, n: _klines(0.008, n=n, vol=0.03 if i == "1d" else 0.004, seed=len(s)))
+    pilot = Autopilot(scanner, fleet_module.FleetManager(tmp_path), lambda: 0)
+    pilot.mode = "TESTNET"
+    pilot._cycle("admin")
+    assert [sorted(s) for s in started] == [["1000SATSUSDT", "ADAUSDT", "SUSDT"]]
+    row = next(r for r in scanner.scan("TESTNET")["all"] if r["symbol"] == "\u725b\u6765USDT")
+    assert row["excluded"] == "unsupported_name"                           # the Scanner page says why
+
+
+def test_the_fleet_names_the_coin_it_cannot_trade(tmp_path):
+    from cryptoscope.desk.fleet import FleetManager
+    with pytest.raises(ValueError, match="BTC/USDT"):
+        FleetManager(tmp_path).start("PAPER", ["ADAUSDT", "BTC/USDT"], "admin")
+
+
 # --------------------------------------------------------------------------------------- prices while the AI is thinking
 class _Store:
     """Candles that take `delay` seconds to read, counting how many are read at the same time."""

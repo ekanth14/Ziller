@@ -3,7 +3,7 @@
 Workflow
 1. Universe   - every TRADING spot pair quoted in USDT (one /api/v3/ticker/24hr call).
 2. Filters    - drop operator-excluded symbols (none by default, see cryptoscope.trading_universe),
-                stablecoins/fiat and leveraged tokens; require 24h quote volume >= min_quote_volume;
+                stablecoins/fiat, leveraged tokens and names other than A-Z/0-9; require 24h quote volume >= min_quote_volume;
                 drop pairs that moved more than max_24h_move in 24h (pump/dump risk); TESTNET mode keeps
                 only pairs that exist on the Binance Spot testnet, and picks only those whose testnet price is
                 within MAX_TESTNET_GAP of the real one (the others stay ranked, so the market is still judged on
@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from urllib.request import Request, urlopen
 
-from cryptoscope.desk.feed import ENDPOINTS, fetch_klines
+from cryptoscope.desk.feed import ENDPOINTS, SYMBOL_RE, fetch_klines
 from cryptoscope.trading_universe import excluded_symbols
 
 STABLE_BASES = {"USDC", "FDUSD", "TUSD", "DAI", "USDP", "BUSD", "USDD", "PYUSD", "EUR", "EURI", "AEUR", "GBP", "TRY",
@@ -322,7 +322,7 @@ class MarketScanner:
             except Exception as exc:     # no book data: say so, keep scanning on volume alone
                 book_error = type(exc).__name__
         rows, excluded = [], {"operator_excluded": 0, "stable_or_leveraged": 0, "illiquid": 0, "spike_24h": 0,
-                              "not_on_testnet": 0, "wide_spread": 0, "thin_book": 0}
+                              "not_on_testnet": 0, "wide_spread": 0, "thin_book": 0, "unsupported_name": 0}
         for t in tickers:
             sym = t.get("symbol", "")
             if not sym.endswith("USDT") or sym not in tradable:
@@ -338,6 +338,8 @@ class MarketScanner:
                 reason = "operator_excluded"
             elif base in STABLE_BASES or base.endswith(LEVERAGED):
                 reason = "stable_or_leveraged"
+            elif not SYMBOL_RE.match(sym):       # Binance lists a few names in Chinese; feed, fleet and orders take A-Z and 0-9
+                reason = "unsupported_name"
             elif row["quote_volume"] < self.min_quote_volume:
                 reason = "illiquid"
             elif abs(row["chg_24h"]) > self.max_24h_move:

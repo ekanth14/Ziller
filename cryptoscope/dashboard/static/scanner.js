@@ -12,7 +12,7 @@ const money = v => v == null ? '—' : (state.ccy === 'INR' && state.fx ? '₹' 
   (v * k()).toLocaleString(state.ccy === 'INR' ? 'en-IN' : 'en-US', {maximumFractionDigits: Math.abs(v * k()) >= 100 ? 2 : Math.abs(v * k()) >= 1 ? 4 : 8});
 const big = v => { v *= k(); const s = state.ccy === 'INR' && state.fx ? '₹' : '$';
   return v >= 1e7 && s === '₹' ? `${s}${(v / 1e7).toFixed(1)} Cr` : v >= 1e9 ? `${s}${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${s}${(v / 1e6).toFixed(1)}M` : `${s}${(v / 1e3).toFixed(0)}K`; };
-const REASONS = {operator_excluded: 'excluded by you', stable_or_leveraged: 'stable / leveraged', illiquid: 'low volume', spike_24h: '24h spike', not_on_testnet: 'not on testnet'};
+const REASONS = {operator_excluded: 'excluded by you', unsupported_name: 'name not supported', stable_or_leveraged: 'stable / leveraged', illiquid: 'low volume', spike_24h: '24h spike', not_on_testnet: 'not on testnet'};
 
 function renderTop(d) {
   const picks = d.top.map(s => d.ranked.find(r => r.symbol === s)).filter(Boolean);

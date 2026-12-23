@@ -19,10 +19,10 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from cryptoscope.desk.feed import SYMBOL_RE
 from cryptoscope.trading_universe import filter_symbols
 
 ALLOWED_MODES = {"PAPER", "TESTNET"}
-SYMBOL_RE = re.compile(r"^[A-Z0-9]{5,20}$")
 # Keys the OBSERVE-only dashboard launcher blanks; the fleet must load them from .env itself.
 _STRIP_KEYS = ("EXCHANGE_API_KEY", "EXCHANGE_API_SECRET", "BINANCE_TESTNET_API_KEY", "BINANCE_TESTNET_API_SECRET",
                "BINANCE_LIVE_API_KEY", "BINANCE_LIVE_API_SECRET", "TELEGRAM_BOT_TOKEN", "TELEGRAM_OWNER_CHAT_ID",
@@ -55,8 +55,9 @@ class FleetManager:
         if not symbols:
             raise ValueError(f"No tradable symbols: {', '.join(dropped)} excluded from autotrading" if dropped
                              else "Provide valid USDT symbols")
-        if not all(SYMBOL_RE.match(s) for s in symbols):
-            raise ValueError("Provide valid USDT symbols")
+        bad = [s for s in symbols if not SYMBOL_RE.match(s)]
+        if bad:
+            raise ValueError(f"Provide valid USDT symbols, not {', '.join(bad)}")
         with self._lock:
             if self._proc and self._proc.poll() is None:
                 raise RuntimeError("Fleet is already running; stop it first")

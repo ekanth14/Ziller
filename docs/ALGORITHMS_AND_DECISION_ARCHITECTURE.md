@@ -184,7 +184,7 @@ Order-flow inputs are passed neutral on daily bars rather than invented.
 ### 5.1 Market scanner — `cryptoscope/desk/scanner.py`
 
 1. **Universe:** every TRADING Binance spot USDT pair (one 24h ticker call); testnet mode keeps only testnet-listed pairs.
-2. **Filters:** drop stablecoins/fiat and leveraged tokens (UP/DOWN/BULL/BEAR); 24h quote volume ≥ `min_volume` in `fleet_coins.json` (default $10M, never below $1M); |24h move| ≤ 25%.
+2. **Filters:** drop stablecoins/fiat and leveraged tokens (UP/DOWN/BULL/BEAR); names other than A-Z and 0-9 (Binance lists two coins in Chinese, which the feed, the fleet and orders do not take); 24h quote volume ≥ `min_volume` in `fleet_coins.json` (default $10M, never below $1M); |24h move| ≤ 25%.
 3. **Shortlist:** 60 most liquid survivors get 90 daily candles.
 4. **Factors:**
    * `r7`, `r30` returns; `vol30` = annualised vol of daily log returns
