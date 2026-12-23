@@ -4,12 +4,18 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 123 · Fix 47 · Modification 15 · Deletion 23 · Docs 60 · Security 2 · Test 3
+Totals: Upgrade 123 · Fix 48 · Modification 15 · Deletion 23 · Docs 61 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **09:54 IST** · **Fix** · fix(scanner): on TESTNET, pick only coins whose testnet price matches the real one (`9d8810e`, Ekanth B S)
+  - Files: +1 added · ~5 modified · −0 deleted
+  - Added: `tests/test_testnet_coin_choice.py`
+  - Details: The scanner only asked whether a coin exists on the testnet, and the meme sleeve skipped its checks, so the entry check refused every trade while testnet prices were off. Coins more than 0.5% away (half the widest scalp stop) are now left out. Testnet prices drift for hours and recover within minutes, so the autopilot compares them again every 15 minutes and rescans early when the coin list no longer fits. It never starts a stopped fleet and changes coins only when no position is open.
+- **09:21 IST** · **Docs** · docs: update CHANGES.md (`472a42b`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **09:21 IST** · **Upgrade** · feat(rattle): machine-checked proofs about RiskBot, compared with the real bot (`85dbdfe`, Ekanth B S)
   - Files: +2 added · ~4 modified · −0 deleted
   - Added: `rattle/risk_gate/src/RiskBot.antt`, `tests/test_riskbot_proofs.py`
