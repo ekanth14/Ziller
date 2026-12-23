@@ -4,12 +4,18 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 124 · Fix 51 · Modification 15 · Deletion 23 · Docs 65 · Security 2 · Test 3
+Totals: Upgrade 125 · Fix 51 · Modification 15 · Deletion 23 · Docs 66 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **18:03 IST** · **Upgrade** · perf(fleet): check fees before the AI debate and keep the trading loop free (`908fed0`, Ekanth B S)
+  - Files: +1 added · ~5 modified · −0 deleted
+  - Added: `tests/test_faster_decisions.py`
+  - Details: 12 of the TESTNET fleet's 16 debates on 23 Dec (about 10 s each) were about ideas whose target could not cover the fees. RiskBot now asks the fund rule about the smallest order before the debate. Costs only grow with the size, so it refuses nothing that the final decision would have approved. The funding and delisting filters asked Binance inside the trading loop, which stood still for 2-3 s while stops and price checks waited. They now answer in a background thread.
+- **12:57 IST** · **Docs** · docs: update CHANGES.md (`aee6c23`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **12:57 IST** · **Fix** · fix(risk): base the daily loss limit on the fund that is really traded (`1cded8b`, Ekanth B S)
   - Files: +0 added · ~4 modified · −0 deleted
   - Details: RiskBot restored the TESTNET fund from risk_state.json but kept working out the 3 % daily limit from the paper account's size: $300 for a $65 fund, so the breaker could never trip. The limit is now a share of what the restored fund was worth when the day began, so a restart after a loss does not move it. It can only be lowered this way, never raised.
