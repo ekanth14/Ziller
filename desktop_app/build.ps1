@@ -25,7 +25,16 @@ $work = Join-Path $Root 'work\app-build'
 & $Py -m PyInstaller --noconfirm --clean --onefile --windowed --name ZILLERS `
     --icon (Join-Path $Root 'scripts\zillers.ico') `
     @data `
-    --distpath (Join-Path $Root 'dist') --workpath $work --specpath $work `
+    --distpath (Join-Path $work 'out') --workpath $work --specpath $work `
     (Join-Path $PSScriptRoot 'zillers_app.py')
 if ($LASTEXITCODE) { throw "PyInstaller failed" }
+
+# Windows cannot overwrite an exe that is running, but it can rename one: an open ZILLERS window keeps working, and the
+# next start uses the new exe. The copy of the source next to it lets tests/test_desktop_app.py see an outdated exe.
+$Dist = Join-Path $Root 'dist'
+$Exe = Join-Path $Dist 'ZILLERS.exe'
+New-Item -ItemType Directory -Force -Path $Dist | Out-Null
+if (Test-Path $Exe) { Move-Item -Force $Exe (Join-Path $Dist 'ZILLERS.previous.exe') }
+Move-Item (Join-Path $work 'out\ZILLERS.exe') $Exe
+Copy-Item -Force (Join-Path $PSScriptRoot 'zillers_app.py') (Join-Path $Dist 'ZILLERS.built_from.py')
 Get-Item (Join-Path $Root 'dist\ZILLERS.exe') | Select-Object FullName, @{n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }

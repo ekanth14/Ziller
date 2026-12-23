@@ -77,3 +77,14 @@ def test_helpers_are_hidden_but_not_detached(monkeypatch, tmp_path):
     zapp.start_supervisor(tmp_path)
     zapp.stop_everything(tmp_path)
     assert flags == [0x08000000, 0x08000000]
+
+
+def test_the_exe_on_this_pc_is_built_from_this_code():
+    """On 2026-12-23 the app opened without its dashboard: the fix above was in the code, but dist/ZILLERS.exe had been
+    built three hours before it and nobody noticed. Fails until desktop_app/build.ps1 has been run again."""
+    dist = Path(zapp.__file__).resolve().parents[1] / "dist"
+    if not (dist / "ZILLERS.exe").is_file():
+        pytest.skip("the desktop app is not built here")
+    built_from = dist / "ZILLERS.built_from.py"              # a copy of the source, left by build.ps1
+    assert built_from.is_file() and built_from.read_text(encoding="utf-8") == Path(zapp.__file__).read_text(encoding="utf-8"), \
+        "dist/ZILLERS.exe is older than desktop_app/zillers_app.py: run desktop_app/build.ps1"
