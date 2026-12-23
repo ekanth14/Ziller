@@ -4,12 +4,17 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 125 · Fix 51 · Modification 15 · Deletion 23 · Docs 66 · Security 2 · Test 3
+Totals: Upgrade 125 · Fix 52 · Modification 15 · Deletion 23 · Docs 67 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **20:30 IST** · **Fix** · fix(risk): count only real stop-losses, and journal sales booked at start (`d728326`, Ekanth B S)
+  - Files: +0 added · ~5 modified · −0 deleted
+  - Details: The "3 stop-losses in 6 h" pause looked for STOP in the exit reason, so a coin sold because it was held too long (TIME_STOP) counted as well. On 23 Dec one stop-loss and two timed exits paused all buying for two hours. A bot ignores events until it runs, and the journal and the notifier started after the execution bot. A stop that filled while the fleet was off was booked before they listened, so it reached neither the journal nor Telegram. They start first now.
+- **18:03 IST** · **Docs** · docs: update CHANGES.md (`e0dd4f1`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **18:03 IST** · **Upgrade** · perf(fleet): check fees before the AI debate and keep the trading loop free (`908fed0`, Ekanth B S)
   - Files: +1 added · ~5 modified · −0 deleted
   - Added: `tests/test_faster_decisions.py`
