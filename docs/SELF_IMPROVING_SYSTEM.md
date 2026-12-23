@@ -41,7 +41,7 @@ True HFT (holding for seconds) is not possible here. The round trip to Binance t
 ## Update: meme coins, regime switching, decision models (2026-11-23, later)
 
 **Meme-coin sleeve** (`desk/meme_coins.py`)
-- **Selection:** the most-traded meme coins on Binance spot, ranked by 24h USDT volume. A coin needs at least $5M of volume to qualify; the default is the top 4.
+- **Selection:** the most-traded meme coins on Binance spot, ranked by 24h USDT volume. A coin needs at least $5M of volume to qualify; the default is the top 4. Change both with `python -m cryptoscope.desk.meme_coins --picks 10 --min-volume 1000000`. On TESTNET, a coin whose testnet price is wrong gives its place to the next one.
 - **Fleet list:** they join after your pinned coins.
 - **Size:** RiskBot trades them at half size (`ZILLERS_MEME_SIZE_MULT`).
 - **Today:** only DOGE and PEPE were liquid enough.

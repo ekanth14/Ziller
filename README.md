@@ -260,7 +260,7 @@ For TESTNET, the testnet account is a critical check too.
 | :--- | :--- |
 | **Scanner and autopilot** | Ranks coins and rescans every 4 hours. The autopilot changes the fleet's coins only when no position is open |
 | **Your coin list** | Pin coins to always trade. BTC, ETH and SOL are left out by default |
-| **Meme coins** | The most-traded ones join at half size. Can be switched off |
+| **Meme coins** | The most-traded ones join at half size. You choose how many (0 to 10) and how much trading they need |
 | **Realistic paper fills** | Uses the live bid, ask and order book, and refuses wide spreads |
 | **Manual trades** | The admin can buy, close, move a paper position's stop or target, and pause new trades |
 | **Grid and DCA bots** | Paper bots on real 1-minute candles |
@@ -349,14 +349,22 @@ There are also **Live** (open trades and the bots' work), **Bots** (grid and DCA
 | :--- | :--- |
 | Largest single order | 5% of the account. Up to twice that for a strategy with a proven profit on 30 or more closed trades |
 | Largest holding in one coin | 15% of the account |
-| Open positions | 3, one per coin |
-| New positions per day | 12 |
+| Open positions | 3, one per coin. Can be lifted, see below |
+| New positions per day | 12. Lifted together with the limit above |
+| Money in use | open trades and waiting orders together never cost more than the account is worth |
 | Risk per trade | 0.5% of the account |
 | Loss if every open stop is hit at once | 2% of the account |
 | Daily loss limit | 3%, then no new trades until the next day (UTC) |
 | Drawdown limit | 10%, then no new trades |
 | Correlation with open positions | at most 0.85. Known only for BTC, ETH and SOL, so it does not cover other coins |
 | Coins the scanner may pick | at least $10 million traded in 24 hours, a spread of at most 0.15%, and $5,000 of orders near the price |
+
+You can lift the limit on the number of trades for PAPER and TESTNET. The account's own money is then the limit, and every other rule in the table stays. Meme coins have their own settings. Restart the fleet to apply a change:
+
+```powershell
+python -m cryptoscope.execution.paper_capital --position-limit off
+python -m cryptoscope.desk.meme_coins --picks 10 --min-volume 1000000
+```
 
 Learned lessons and the fund-size profile work on top of these and can only block or shrink a trade. Two things can raise the order limit: a strategy with a proven profit, as shown above, and a very small account, whose limit rises just enough to meet Binance's minimum order.
 

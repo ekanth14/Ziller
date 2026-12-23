@@ -418,7 +418,8 @@ Rattle programs are not used. Its compiler builds only on Linux with 32 GB of me
 | 1 | Debate verdict must be approved | conviction ≥ 6 |
 | 2 | Daily loss limit (circuit breaker) | 3% of NAV |
 | 3 | Portfolio max drawdown | 10% |
-| 4 | Max open positions | 3 |
+| 4 | Max open positions | 3, and 12 new ones a day; the operator can lift both (below) |
+| 4b | The fund's own money (`FUND_SPENT`) | positions + waiting orders + this order ≤ NAV |
 | 5 | Per-coin exposure | 15% NAV |
 | 6 | Max single order | 5% NAV |
 | 7 | Correlation cap vs open positions | 0.85 |
@@ -429,6 +430,8 @@ Rattle programs are not used. Its compiler builds only on Linux with 32 GB of me
 Breaker state persists across restarts (daily figures only within the same UTC day).
 
 An approved buy counts from the moment it is approved, not from its fill, so orders waiting to fill are part of the open positions, the daily entries, the correlation cap and the open risk (section 10.6).
+
+**No limit on the number of trades** (`RiskBot.lift_position_limit`). The operator can lift the position count, the daily entry count and the fund profile's count with `python -m cryptoscope.execution.paper_capital --position-limit off`. It is saved with the account, applies to PAPER and TESTNET at the next fleet start and never to LIVE. The count was the only thing that kept a TESTNET fleet inside its fund, because the exchange account behind it holds far more test money. So RiskBot now also refuses a buy (`FUND_SPENT`) when the fund's money is in use, and cuts the last one to what is left. That rule is always on. A strategy's own `max_positions` (Bots page, default 10) still applies.
 
 ### 10.2 Protections — `execution/protections.py` (freqtrade-inspired)
 
@@ -469,6 +472,7 @@ A strongly-typed re-implementation of `check_pre_trade` run **beside** the Pytho
 
 * Nothing is approved while the emergency halt, the drawdown breaker or the daily-loss breaker is on, or at the drawdown limit or the daily-loss limit itself. A day that reached its loss limit stays closed until the next one, whatever is won back.
 * No order is larger than the order limit, a coin never gets more than the coin limit, and if every stop is hit the loss stays within the open-risk limit. An operator's typed amount obeys the same limits. A strategy with a proven edge may use the larger edge limit, but never more than its own budget has room for.
+* Positions, waiting orders and the new order together never cost more than the account is worth, whatever the limit on the number of trades is.
 * An approved trade is one that nobody objected to. The AI can only block: what passes with its opinion also passes without it, at the same size.
 * After any run of events, the drawdown breaker is still on once it was on, the peak has not fallen, and there are never more positions or daily entries than the limits allow, not even if every order that waits is filled.
 

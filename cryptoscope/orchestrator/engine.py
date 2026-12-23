@@ -110,6 +110,10 @@ class OrchestratorEngine:
                                    "; ".join(changes + prof["notes"]) or "no change")
             except Exception as exc:          # the profile is an add-on: never stop the fleet over it
                 logger.warning("fund profile unavailable: %s", exc)
+        # After the fund profile, which sets its own number of trades (paper_capital --position-limit off; never LIVE).
+        if _pc.no_position_limit(self.mode):
+            self.risk_bot.lift_position_limit()
+            logger.warning("NO POSITION LIMIT: any number of trades, up to the account's own $%.2f", self.risk_bot.current_nav)
         self.execution_bot = ExecutionBot(
             self.bus,
             mode=self.mode,

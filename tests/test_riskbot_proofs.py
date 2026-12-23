@@ -17,7 +17,7 @@ import pytest
 
 from cryptoscope.execution.shadow_gate import wsl_path
 from cryptoscope.learning.lessons import CAUTION_SIZE
-from cryptoscope.orchestrator.bots.risk_bot import RiskBot
+from cryptoscope.orchestrator.bots.risk_bot import NO_LIMIT, RiskBot
 from cryptoscope.orchestrator.event_bus import EventBus
 from cryptoscope.orchestrator.events import DebateResult, Fill, PositionClosed, RiskDecision, TradeIntent
 from cryptoscope.quant.sizing import optimal_trade_sizing
@@ -61,7 +61,7 @@ def test_every_proof_is_accepted(verdict):
 LIMITS = ("daily_loss_bps drawdown_bps max_positions max_entries order_bps coin_bps edge_order_bps open_risk_bps "
           "min_stop_bps min_order min_floor floor_on enforce_verdict lessons_shrink_only caution_bps").split()
 BOOK = "halted breaker latched initial nav peak won lost entries positions waiting".split()
-TRADE = ("buy prices_ok held held_usd open_risk correlated stop_bps wanted dust manual verdict_ok meta_veto venue_gap "
+TRADE = ("buy prices_ok held held_usd open_risk used correlated stop_bps wanted dust manual verdict_ok meta_veto venue_gap "
          "locked lesson_veto lesson_bps controller_veto controller_room edge fund_veto fund_room flow_bps meme_bps "
          "shaved").split()
 OBJECTIONS = "buy prices_ok verdict_ok meta_veto venue_gap locked lesson_veto controller_veto fund_veto".split()
@@ -115,7 +115,7 @@ class _Fund(_Opinions):
 
 def _limits(rnd):
     return {"daily_loss_bps": rnd.choice([200, 300, 500]), "drawdown_bps": rnd.choice([1000, 2000]),
-            "max_positions": rnd.choice([1, 3, 5]), "max_entries": rnd.choice([2, 12]),
+            "max_positions": rnd.choice([1, 3, 5, NO_LIMIT]), "max_entries": rnd.choice([2, 12, NO_LIMIT]),
             "order_bps": rnd.choice([500, 1000, 3300]), "coin_bps": rnd.choice([1000, 1500, 3500]),
             "edge_order_bps": rnd.choice([800, 3300]), "open_risk_bps": rnd.choice([0, 100, 200, 600]),
             "min_stop_bps": rnd.choice([0, 50]), "min_order": 500, "min_floor": 510, "floor_on": rnd.random() < 0.9,
@@ -162,6 +162,7 @@ def _trade(rnd, bot, symbol):
     t = {"buy": no != "buy", "prices_ok": no != "prices_ok", "held": symbol in taken,
          "held_usd": round(taken.get(symbol, {}).get("usd_value", 0) * 100),
          "open_risk": round(sum(p["usd_value"] * ((100 - p["stop"]) if p.get("stop") else 2) for p in others)),
+         "used": round(sum(p["usd_value"] for p in taken.values()) * 100),
          "correlated": any(bot.correlation_matrix.get(symbol, {}).get(s, 0) >= bot.correlation_cap
                            for s in taken),
          "stop_bps": rnd.choice([40, 50, 100, 300, 300, 800, 2000]), "dust": 10, "manual": rnd.random() < 0.2,
@@ -232,7 +233,7 @@ def _ask(answers, helpers):
 
 
 def test_the_model_decides_like_riskbot(verdict, monkeypatch):
-    rnd, asked, real = random.Random(20261223), [], []
+    rnd, asked, real, short = random.Random(20261223), [], [], 0
     for i in range(800):
         lim = _limits(rnd)
         nav = rnd.choice([4300, 100000, 1000000, 1000000])
@@ -244,14 +245,17 @@ def test_the_model_decides_like_riskbot(verdict, monkeypatch):
         bot = _bot(lim, book, monkeypatch)
         symbol = rnd.choice([COIN, COIN, COIN, "ETHUSDT"])
         for s in rnd.sample(["BTCUSDT", "XRPUSDT", "DOTUSDT", symbol], rnd.choice([0, 0, 0, 1, 1, 2, 3])):
-            usd = rnd.randrange(1, max(2, nav // 1000))
+            usd = rnd.randrange(1, max(2, nav // rnd.choice([1000, 1000, 250])))      # up to 10 % or 40 % of the account
             if rnd.random() < 0.4:
                 _wait(bot, s, usd, rnd.choice([97.0, 99.0]))
             else:
                 _open(bot, s, usd, rnd.choice([97.0, 99.0, None]))
+        if rnd.random() < 0.15:                          # most of the money is in one other coin already
+            _open(bot, "LTCUSDT", round(nav * rnd.randrange(80, 101) / 10000, 2), 99.0)
         book["positions"], book["waiting"] = len(bot.open_positions), len(bot.pending)
         t = _trade(rnd, bot, symbol)
         real.append((_decide(bot, t, symbol, monkeypatch), lim, book, t))
+        short += t["buy"] and nav - t["used"] < 4 * lim["min_floor"] + nav // 20
         asked.append(f"answer {_record(LIMITS, lim)} {_record(BOOK, book)} {_record(TRADE, t)}")
     got = _ask(asked, "answer : Limits → Book → Trade → List ℕ\n"
                       "answer c b t = cond (approved c b t) 1 0 ∷ size c b t ∷ []\n")
@@ -268,6 +272,7 @@ def test_the_model_decides_like_riskbot(verdict, monkeypatch):
     approved = sum(ok for (ok, _), *_ in real)
     assert not wrong, f"{len(wrong)} of {len(real)} differ, the first: {wrong[0]}"
     assert close_calls <= 12 and 100 <= approved <= 500, (close_calls, approved)      # both answers are well covered
+    assert short >= 40, short                                 # and so is an account whose money is nearly spent
 
 
 def test_the_model_keeps_the_books_like_riskbot(verdict, monkeypatch):

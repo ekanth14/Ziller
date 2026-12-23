@@ -70,13 +70,19 @@ def set_limits(path: Path = FILE, **limits: float) -> Dict[str, Any]:
     return d
 
 
+def no_position_limit(mode: str, path: Path = FILE) -> bool:
+    """The operator lifted the limit on the number of trades (--position-limit off). PAPER and TESTNET only."""
+    return str(mode).upper() in ("PAPER", "TESTNET") and (load(path) or {}).get("position_limit") is False
+
+
 def set_options(path: Path = FILE, **opts: Any) -> Dict[str, Any]:
-    """Trading-cost options kept with the account: bnb_fee_discount (bool), entry_mode (maker/taker), maker_wait_s."""
+    """Options kept with the account: bnb_fee_discount (bool), entry_mode (maker/taker), maker_wait_s, position_limit
+    (False = no limit on the number of trades, see no_position_limit)."""
     d = load(path)
     if not d:
         raise ValueError("set the capital first (--inr)")
     for k, v in opts.items():
-        if k == "bnb_fee_discount":
+        if k in ("bnb_fee_discount", "position_limit"):
             d[k] = bool(v)
         elif k == "entry_mode" and v in ("maker", "taker"):
             d[k] = v
@@ -97,7 +103,7 @@ def set_inr(inr: float, usd_inr: float, path: Path = FILE, now: Optional[float] 
          "set_at": time.time() if now is None else now}
     previous = load(path) or {}
     d.update({k: previous[k] for k in ("max_order_pct", "max_per_coin_pct", "bnb_fee_discount", "entry_mode", "maker_wait_s",
-                                       "test_mode")
+                                       "test_mode", "position_limit")
               if k in previous})                                       # keep the operator's limits and cost options
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -150,6 +156,9 @@ def main(argv=None) -> int:
     ap.add_argument("--bnb-fees", choices=["on", "off"], help="pay fees in BNB: 0.075 %% per side instead of 0.10 %%")
     ap.add_argument("--entry", choices=["maker", "taker"], help="maker = rest a limit order at the bid; taker = market order")
     ap.add_argument("--maker-wait", type=float, help="seconds a maker entry may rest before it is skipped (default 60)")
+    ap.add_argument("--position-limit", choices=["on", "off"],
+                    help="off = PAPER and TESTNET may hold and open any number of trades that the account's own money can "
+                         "pay for; stops, loss limits and the open-risk cap stay (default on)")
     args = ap.parse_args(argv)
     if args.usdt:
         from cryptoscope.fx.rate_service import FxRateService
@@ -177,6 +186,8 @@ def main(argv=None) -> int:
         opts["entry_mode"] = args.entry
     if args.maker_wait:
         opts["maker_wait_s"] = float(args.maker_wait)
+    if args.position_limit:
+        opts["position_limit"] = args.position_limit == "on"
     if opts:
         set_options(**opts)
     if args.test_mode:
@@ -194,6 +205,8 @@ def main(argv=None) -> int:
     elif d:
         print(f"Limits: {limit('max_order_pct', 0.05):.0%} per order, {limit('max_per_coin_pct', 0.15):.0%} per coin "
               f"= up to Rs {d['inr'] * limit('max_order_pct', 0.05):,.0f} per trade")
+    if no_position_limit("TESTNET"):
+        print("Number of trades: no limit in PAPER and TESTNET; the account's own money is the limit. Restart the fleet to apply.")
     print(f"Paper capital: {capital_usdt():.2f} USDT" + (f" (Rs {d['inr']:,.0f}, since {time.ctime(d['set_at'])})" if d else
                                                        " (original account)"))
     return 0

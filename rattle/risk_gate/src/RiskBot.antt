@@ -51,6 +51,7 @@ record Trade : Type 0 where
   held : Bool                -- the coin is already held, or has an order waiting to fill
   held_usd : ℕ
   open_risk : ℕ              -- what the other positions and waiting orders lose at their stops
+  used : ℕ                   -- what all positions and waiting orders cost
   correlated : Bool
   stop_bps : ℕ
   wanted : ℕ                 -- the size before any limit: fixed-risk or Kelly sizing, or the operator's amount
@@ -109,14 +110,21 @@ after_fund c b t = cond t.manual (after_controller c b t) (min (after_controller
 after_caps : Limits → Book → Trade → ℕ
 after_caps c b t = min (after_fund c b t) (min (share b.nav (order_cap_bps c t)) (coin_cap c b t - t.held_usd))
 
+-- the account's own money, less what is in trades and waiting orders already
+money_left : Book → Trade → ℕ
+money_left b t = b.nav - t.used
+
+after_money : Limits → Book → Trade → ℕ
+after_money c b t = cond t.buy (min (after_caps c b t) (money_left b t)) (after_caps c b t)
+
 risk_room : Limits → Book → Trade → ℕ
 risk_room c b t = share b.nav c.open_risk_bps - t.open_risk
 
 after_risk : Limits → Book → Trade → ℕ
 after_risk c b t =
-    cond (ltb 0 c.open_risk_bps && ltb (risk_room c b t * 10000) (after_caps c b t * t.stop_bps))
+    cond (ltb 0 c.open_risk_bps && ltb (risk_room c b t * 10000) (after_money c b t * t.stop_bps))
       (risk_room c b t * 10000 / t.stop_bps)
-      (after_caps c b t)
+      (after_money c b t)
 
 -- a multiplier can only shrink: whatever comes in, at most the whole is used
 shrink : ℕ → ℕ → ℕ
@@ -172,6 +180,7 @@ book_veto c b t =
 size_veto : Limits → Book → Trade → Bool
 size_veto c b t =
     (over_coin c b t && ltb (coin_max c b - t.held_usd) t.dust)
+    || (t.buy && ltb (money_left b t) c.min_floor)
     || (ltb 0 c.open_risk_bps && leb (risk_room c b t) 0)
     || leb (size c b t) 0
     || ltb (size c b t) c.min_order
@@ -208,13 +217,18 @@ size_within_risk_size c b t = grind_qf (cuts_only_shrink c b t)
 quotient_below : (r s k : ℕ) → r < k * s → r / s ≤ k
 quotient_below r s k h = grind (div-mul-le_self r s, le_of_mul-le-mul_right)
 
-risk_size_within_caps : (c : Limits) (b : Book) (t : Trade) → after_risk c b t ≤ after_caps c b t
+risk_size_within_money : (c : Limits) (b : Book) (t : Trade) → after_risk c b t ≤ after_money c b t
 unfolding after_risk
-risk_size_within_caps c b t =
-  grind_qf (quotient_below (risk_room c b t * 10000) t.stop_bps (after_caps c b t))
+risk_size_within_money c b t =
+  grind_qf (quotient_below (risk_room c b t * 10000) t.stop_bps (after_money c b t))
+
+money_only_shrinks : (c : Limits) (b : Book) (t : Trade) → after_money c b t ≤ after_caps c b t
+unfolding after_money
+money_only_shrinks c b t = grind_qf
 
 size_within_caps : (c : Limits) (b : Book) (t : Trade) → size c b t ≤ after_caps c b t
-size_within_caps c b t = omega (size_within_risk_size c b t, risk_size_within_caps c b t)
+size_within_caps c b t =
+  omega (size_within_risk_size c b t, risk_size_within_money c b t, money_only_shrinks c b t)
 
 -- ---------------------------------------------------------------- what is proved about one decision
 -- 1. While the emergency halt is on, nothing is approved.
@@ -353,7 +367,7 @@ ai_only_blocks :
     → approved c b t ≡ true
     → (approved c b (without_ai t) ≡ true) × (size c b (without_ai t) ≡ size c b t)
 unfolding approved opinion_veto book_veto size_veto without_ai over_coin risk_room size after_floor after_cuts after_risk
-  after_caps after_fund after_edge after_controller after_coin order_cap_bps coin_cap grows edge_of lesson_cut
+  after_money money_left after_caps after_fund after_edge after_controller after_coin order_cap_bps coin_cap grows edge_of lesson_cut
 ai_only_blocks c b t ok = (grind_qf, refl)
 
 -- Every objection blocks: an approved trade is one that nobody objected to. (The AI's opinion counts unless paper test
@@ -373,6 +387,20 @@ approved_means_no_objection c b t ok = grind_qf
 size_within_budget : (c : Limits) (b : Book) (t : Trade) → size c b t ≤ t.controller_room
 unfolding after_caps after_fund after_controller
 size_within_budget c b t = grind_qf (size_within_caps c b t)
+
+-- 11. Trades and waiting orders together, this one included, never cost more than the account is worth. This holds for
+--     any limit on the number of trades, so also when the operator has lifted it.
+buy_within_money : (c : Limits) (b : Book) (t : Trade) → t.buy ≡ true → after_money c b t ≤ b.nav - t.used
+unfolding after_money money_left
+buy_within_money c b t buys = grind_qf
+
+fund_is_never_overspent :
+    (c : Limits) (b : Book) (t : Trade)
+    → approved c b t ≡ true → t.buy ≡ true → t.used + size c b t ≤ b.nav
+fund_is_never_overspent c b t ok buys =
+  omega
+    (approved_is_not_empty c b t ok, size_within_risk_size c b t, risk_size_within_money c b t,
+     buy_within_money c b t buys)
 
 -- ---------------------------------------------------------------- what is proved about any run of events
 data Event : Type 0 where
@@ -416,7 +444,7 @@ run : Limits → Events → Book → Book
 run c done b = b
 run c (then_ e es) b = run c es (play c e b)
 
--- 11. Once on, the drawdown breaker stays on through every event, a new day included. Only a reset by hand clears it.
+-- 12. Once on, the drawdown breaker stays on through every event, a new day included. Only a reset by hand clears it.
 latch_survives : (c : Limits) (e : Event) (b : Book) → b.latched ≡ true → (play c e b).latched ≡ true
 unfolding play close
 latch_survives c (ask t) b on = grind_qf
@@ -436,7 +464,7 @@ nothing_after_the_latch :
     (c : Limits) (es : Events) (b : Book) (t : Trade) → b.latched ≡ true → approved c (run c es b) t ≡ false
 nothing_after_the_latch c es b t on = drawdown_blocks c (run c es b) t (latch_is_forever c es b on)
 
--- 12. The highest account value never goes down, so a loss cannot hide an earlier peak.
+-- 13. The highest account value never goes down, so a loss cannot hide an earlier peak.
 peak_survives : (c : Limits) (e : Event) (b : Book) → b.peak ≤ (play c e b).peak
 unfolding play close
 peak_survives c (ask t) b = omega
@@ -452,7 +480,7 @@ unfolding run
 peak_never_falls c done b = omega
 peak_never_falls c (then_ e es) b = omega (peak_survives c e b, peak_never_falls c es (play c e b))
 
--- 13. Whatever happens and in whatever order, there are never more open positions, or more entries in a day, than the
+-- 14. Whatever happens and in whatever order, there are never more open positions, or more entries in a day, than the
 --     limits allow, not even if every order that waits is filled.
 Within : Limits → Book → Type 0
 Within c b = (b.positions + b.waiting ≤ c.max_positions) × (b.entries + b.waiting ≤ c.max_entries)
@@ -478,7 +506,7 @@ unfolding run
 limits_always_hold c done b ok = ok
 limits_always_hold c (then_ e es) b ok = limits_always_hold c es (play c e b) (limits_survive c e b ok)
 
--- 14. A day that reached the loss limit is over: until the next day nothing is approved, whatever is won back.
+-- 15. A day that reached the loss limit is over: until the next day nothing is approved, whatever is won back.
 is_new_day : Event → Bool
 is_new_day new_day = true
 is_new_day (ask t) = false
@@ -543,15 +571,15 @@ fresh = record {
 -- a $10,000 account, stop 3% away: fixed-risk sizing asks for $1,666.66 and the 5% order limit makes it $500
 plain_buy : Trade
 plain_buy = record {
-  buy = true; prices_ok = true; held = false; held_usd = 0; open_risk = 0; correlated = false; stop_bps = 300;
+  buy = true; prices_ok = true; held = false; held_usd = 0; open_risk = 0; used = 0; correlated = false; stop_bps = 300;
   wanted = 166666; dust = 10; manual = false; verdict_ok = true; meta_veto = false; venue_gap = false;
   locked = false; lesson_veto = false; lesson_bps = 10000; controller_veto = false; controller_room = 1000000;
   edge = 10000; fund_veto = false; fund_room = 1000000; flow_bps = 10000; meme_bps = 10000; shaved = 0 }
 
--- 15. RiskBot is not simply always closed: this ordinary trade passes, at $500.
+-- 16. RiskBot is not simply always closed: this ordinary trade passes, at $500.
 a_normal_trade_passes : (approved usual fresh plain_buy ≡ true) × (size usual fresh plain_buy ≡ 50000)
 unfolding approved opinion_veto book_veto size_veto daily_hit drawdown_hit size after_floor after_cuts lesson_cut shrink
-  after_risk risk_room after_caps after_fund coin_cap order_cap_bps after_edge grows edge_of after_controller after_coin
+  after_risk risk_room after_money money_left after_caps after_fund coin_cap order_cap_bps after_edge grows edge_of after_controller after_coin
   over_coin coin_max share usual fresh plain_buy
 a_normal_trade_passes = (refl, refl)
 
@@ -570,7 +598,7 @@ edge_buy = record plain_buy { controller_room = 30000; edge = 20000 }
 
 an_edge_stays_in_its_budget : (approved usual fresh edge_buy ≡ true) × (size usual fresh edge_buy ≡ 30000)
 unfolding approved opinion_veto book_veto size_veto daily_hit drawdown_hit size after_floor after_cuts lesson_cut shrink
-  after_risk risk_room after_caps after_fund coin_cap order_cap_bps after_edge grows edge_of after_controller after_coin
+  after_risk risk_room after_money money_left after_caps after_fund coin_cap order_cap_bps after_edge grows edge_of after_controller after_coin
   over_coin coin_max share usual fresh plain_buy edge_buy
 an_edge_stays_in_its_budget = (refl, refl)
 
@@ -581,6 +609,22 @@ nearly_full = record fresh { positions = 2 }
 one_place_goes_to_one_trade :
     (approved usual nearly_full plain_buy ≡ true) × (approved usual (play usual (ask plain_buy) nearly_full) plain_buy ≡ false)
 unfolding approved opinion_veto book_veto size_veto daily_hit drawdown_hit size after_floor after_cuts lesson_cut shrink
-  after_risk risk_room after_caps after_fund coin_cap order_cap_bps after_edge grows edge_of after_controller after_coin
+  after_risk risk_room after_money money_left after_caps after_fund coin_cap order_cap_bps after_edge grows edge_of after_controller after_coin
   over_coin coin_max share usual fresh plain_buy nearly_full play opens
 one_place_goes_to_one_trade = (refl, refl)
+
+-- D. The operator has lifted the limit on the number of trades. 40 are open and the trade above still passes, but with
+--    $5 of the $10,000 left it is refused.
+unlimited : Limits
+unlimited = record usual { max_positions = 1000000; max_entries = 1000000 }
+
+crowd : Book
+crowd = record fresh { positions = 40; entries = 40 }
+
+the_money_is_the_limit :
+    (approved unlimited crowd (record plain_buy { used = 900000 }) ≡ true)
+    × (approved unlimited crowd (record plain_buy { used = 999500 }) ≡ false)
+unfolding approved opinion_veto book_veto size_veto daily_hit drawdown_hit size after_floor after_cuts lesson_cut shrink
+  after_risk risk_room after_money money_left after_caps after_fund coin_cap order_cap_bps after_edge grows edge_of
+  after_controller after_coin over_coin coin_max share usual fresh plain_buy unlimited crowd
+the_money_is_the_limit = (refl, refl)

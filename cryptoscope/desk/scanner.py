@@ -590,15 +590,17 @@ class Autopilot:
         pinned, _ = filter_symbols(coins["pinned"])            # operator exclusions still apply
         try:                                                    # meme sleeve: most-traded meme coins (half size)
             from cryptoscope.desk import meme_coins
-            memes, _ = filter_symbols(meme_coins.discover()["selected"])
+            meme_doc = meme_coins.discover()
+            memes, _ = filter_symbols(meme_coins.pick(meme_doc))
         except Exception:
-            memes = []
+            meme_doc, memes = {}, []
         testnet = scan.get("testnet") or {}
         self._skipped = list(testnet.get("skipped") or [])
         if testnet and not testnet.get("error"):                # the meme sleeve does not come from the scanner's picks
             gaps = {r["symbol"]: r.get("testnet_gap") for r in scan["all"]}
             self._skipped += [s for s in memes if not fits_testnet(gaps.get(s)) and s not in self._skipped]
-            memes = [s for s in memes if fits_testnet(gaps.get(s))]
+            if memes:                                           # a skipped coin gives its place to the next one
+                memes, _ = filter_symbols(meme_coins.pick(meme_doc, lambda s: fits_testnet(gaps.get(s))))
         top = fleet_coins.merge(pinned, scan["top"], coins["scanner_picks"], memes)
         status = self.fleet.status()
         current = status.get("symbols") if status.get("running") else None

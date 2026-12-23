@@ -26,6 +26,14 @@ from cryptoscope.quant.sizing import optimal_trade_sizing
 logger = logging.getLogger("cryptoscope.orchestrator.risk_bot")
 
 
+NO_LIMIT = 1_000_000          # more trades than any fund can pay for
+
+
+def _min_order_floor() -> float:
+    """The smallest order worth sending: the exchange minimum plus 2 % for rounding the quantity down."""
+    return float(os.environ.get("ZILLERS_MIN_ORDER_USDT", "5")) * 1.02
+
+
 class RiskBot(BaseBot):
     """Deterministic, mathematical risk guardian for all autonomous trades.
 
@@ -94,6 +102,7 @@ class RiskBot(BaseBot):
         self.max_daily_loss_pct = max_daily_loss_pct
         self.max_drawdown_pct = max_drawdown_pct
         self.max_open_positions = max_open_positions
+        self.position_limit_lifted = False           # set by lift_position_limit(), the operator's choice
         self.max_per_coin_pct = max_per_coin_pct
         self.max_order_pct = max_order_pct
         # Switches that paper test mode turns off (cryptoscope/execution/paper_test_mode.py); defaults keep them on.
@@ -146,6 +155,12 @@ class RiskBot(BaseBot):
         self.subscribe(DebateResult)
         self.subscribe(Fill)
         self.subscribe(PositionClosed)
+
+    def lift_position_limit(self) -> None:
+        """The operator's choice (execution/paper_capital.py, never LIVE): no limit on how many trades are open or opened
+        in a day. What still limits them is the fund's own money (FUND_SPENT), the open-risk cap and the loss breakers."""
+        self.position_limit_lifted = True
+        self.max_open_positions = self.max_entries_per_day = NO_LIMIT
 
     # -- durable breaker state ------------------------------------------------
     @staticmethod
@@ -245,6 +260,9 @@ class RiskBot(BaseBot):
         taken = self._taken()
         if len(taken) >= self.max_open_positions and intent.symbol not in taken:
             veto_reasons.append(f"MAX_OPEN_POSITIONS: Already holding {len(taken)} positions (orders waiting to fill included).")
+        spent = self._fund_spent_reason(intent, taken)
+        if spent:
+            veto_reasons.append(spent)
 
         for open_sym in taken:
             corr = self.correlation_matrix.get(intent.symbol, {}).get(open_sym, 0.0)
@@ -290,6 +308,19 @@ class RiskBot(BaseBot):
             if not order["sending"] and not (self.entry_working and self.entry_working(order["intent_id"])):
                 del self.pending[sym]            # it ended without a fill: refused, failed or expired
         return {**self.pending, **self.open_positions}
+
+    def _money_left(self, taken: Dict[str, Dict[str, Any]]) -> float:
+        """The part of the account that is in no trade and no waiting order."""
+        return self.current_nav - sum(float(p.get("usd_value", 0.0)) for p in taken.values())
+
+    def _fund_spent_reason(self, intent, taken: Dict[str, Dict[str, Any]]) -> Optional[str]:
+        """The exchange account can hold far more than the fund (the TESTNET one does), so it would accept orders that the
+        fund has no money for. Operator orders too: it is the same money."""
+        left = self._money_left(taken)
+        if intent.direction == "BUY" and not left >= _min_order_floor():          # an unknown (NaN) amount blocks
+            return (f"FUND_SPENT: ${self.current_nav - left:.2f} of the ${self.current_nav:.2f} fund is in trades and waiting "
+                    f"orders; the rest is too little for an order")
+        return None
 
     def _daily_loss_reason(self) -> Optional[str]:
         """The breaker stays on until the next UTC day, also when a later profit brings the day back above the limit."""
@@ -609,7 +640,7 @@ class RiskBot(BaseBot):
                     scale_out = bool(self.controllers.get(str(intent.strategy_id or "unknown")).get("scale_out", False))
                 f_why, f_cap, f_notes = self.fund_gate.check(
                     self.current_nav, intent.symbol, entry, intent.take_profit, approved_usd,
-                    sum(1 for s in taken if s != intent.symbol), stop_distance_pct,
+                    0 if self.position_limit_lifted else sum(1 for s in taken if s != intent.symbol), stop_distance_pct,
                     self.fixed_risk_fraction, self.fund_test_mode, scale_out, self.fund_coins)
             except Exception as exc:                          # never let the profile itself block trading
                 logger.warning("[%s] fund profile check failed: %s", self.name, exc)
@@ -626,6 +657,12 @@ class RiskBot(BaseBot):
         # Round down so precision handling never increases approved exposure.
         approved_usd = min(approved_usd,self.current_nav * order_cap_pct,
                            max(0.0,coin_cap_usd-existing_exposure))
+        # The account's own money: together, trades and waiting orders never cost more than the account is worth.
+        spent = self._fund_spent_reason(intent, taken)
+        if spent:
+            veto_reasons.append(spent)
+        elif intent.direction == "BUY":
+            approved_usd = min(approved_usd, self._money_left(taken))
 
         # Portfolio heat: total loss if every open position and this one hit their stops stays <= max_open_risk_pct.
         if self.max_open_risk_pct > 0 and entry > 0:
@@ -656,7 +693,7 @@ class RiskBot(BaseBot):
             # Small accounts: stacked risk multipliers can push a valid order under the exchange minimum, which
             # vetoed every trade. Floor it at the minimum order (+2% margin for qty rounding) instead - but only
             # when that still fits inside every hard cap applied above (per-order, per-coin, portfolio heat).
-            min_floor = float(os.environ.get("ZILLERS_MIN_ORDER_USDT", "5")) * 1.02
+            min_floor = _min_order_floor()
             if approved_usd < min_floor <= pre_scale_usd and os.environ.get("ZILLERS_MIN_ORDER_FLOOR", "1") != "0":
                 approved_usd = min_floor
                 approved_qty = approved_usd / entry
