@@ -4,12 +4,17 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 123 · Fix 49 · Modification 15 · Deletion 23 · Docs 62 · Security 2 · Test 3
+Totals: Upgrade 123 · Fix 50 · Modification 15 · Deletion 23 · Docs 63 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **10:43 IST** · **Fix** · fix(desktop-app): catch an outdated ZILLERS.exe and rebuild it while the app is open (`ca9dc89`, Ekanth B S)
+  - Files: +0 added · ~2 modified · −0 deleted
+  - Details: The app opened without its dashboard because dist/ZILLERS.exe had been built before the fix for detached PowerShell. A test now fails when the exe is older than its source, and build.ps1 leaves a copy of that source next to the exe for the test to compare. build.ps1 now builds into work/app-build and swaps the exe in by renaming the old one to ZILLERS.previous.exe, so an open window no longer blocks the build.
+- **10:18 IST** · **Docs** · docs: update CHANGES.md (`01b470a`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **10:18 IST** · **Fix** · fix(risk): close the three RiskBot gaps that the proofs found (`29f923b`, Ekanth B S)
   - Files: +1 added · ~7 modified · −0 deleted
   - Added: `tests/test_riskbot_gaps.py`
