@@ -3,7 +3,9 @@ an entry the risk bot must refuse, the dashboard can tell the running fleet's st
 health reaches the LIVE page."""
 import asyncio
 import json
+import sqlite3
 import time
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -43,6 +45,43 @@ def test_engine_wires_debate_prechecks_entry_block_and_health(engine):
     assert engine.debate_bot.risk_bot is engine.risk_bot              # was None: every intent got an LLM debate
     assert engine.strategy_bot.entry_block == engine.entry_block
     assert engine.command_bot.health_source == engine.supervisor.get_system_health
+
+
+def test_a_sale_found_while_the_fleet_starts_is_recorded_and_announced(engine, tmp_path, monkeypatch):
+    """23 Dec 2026: SOXSB hit its stop while ZILLERS was off. The trade bot booked the sale as it started, before the
+    journal and the notifier were listening, so the trade never reached the journal or Telegram."""
+    sent, trade_bot = [], engine.execution_bot
+    trade_bot.active_positions["SOXSBUSDT"] = _pos("SOXSBUSDT")
+    listening = {engine.journal_bot.name, engine.notifier_bot.name, trade_bot.name}
+
+    async def quiet():
+        pass
+    for bot in [engine.supervisor, *engine.supervisor.bots.values()]:
+        if bot.name not in listening:
+            monkeypatch.setattr(bot, "start", quiet)           # no price feed, no models
+    real_start, announce = trade_bot.start, engine.notifier_bot._handle_position_closed
+
+    async def start_after_reading_the_exchange():
+        trade_bot._loop = asyncio.get_running_loop()
+        await asyncio.to_thread(trade_bot._finalize_closed_position, "SOXSBUSDT",
+                                trade_bot.active_positions["SOXSBUSDT"], "STOP_LOSS", 0.99)
+        await asyncio.sleep(0.05)                              # it goes on to check the other coins
+        await real_start()
+
+    async def announced(closed):
+        sent.append(closed.symbol)
+        await announce(closed)
+    monkeypatch.setattr(trade_bot, "start", start_after_reading_the_exchange)
+    monkeypatch.setattr(engine.notifier_bot, "_handle_position_closed", announced)
+
+    async def run():
+        await engine.start()
+        await asyncio.sleep(0.05)
+        await engine.stop()
+    asyncio.run(run())
+    with closing(sqlite3.connect(engine.journal_bot.db_path)) as db:
+        assert db.execute("select symbol, exit_reason from positions_closed").fetchall() == [("SOXSBUSDT", "STOP_LOSS")]
+    assert sent == ["SOXSBUSDT"]
 
 
 def test_held_coins_outside_the_list_are_watched_exit_only(engine):

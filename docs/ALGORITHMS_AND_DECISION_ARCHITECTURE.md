@@ -440,7 +440,7 @@ An approved buy counts from the moment it is approved, not from its fill, so ord
 | Guard | Default behaviour |
 |---|---|
 | Cooldown | lock a pair 30 min after any exit |
-| StoplossGuard | ≥ 3 stop-losses in 6 h → lock all pairs 2 h |
+| StoplossGuard | ≥ 3 stop-losses in 6 h → lock all pairs 2 h. A coin sold because it was held too long (`TIME_STOP`) is not counted; until 2026-12-23 it was |
 | LowProfitPairs | last 3 trades on a pair sum ≤ −2% within 48 h → lock pair 12 h |
 | MaxDrawdown | realised drawdown ≥ 8% in 48 h → lock all pairs 24 h |
 

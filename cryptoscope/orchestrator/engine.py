@@ -197,8 +197,10 @@ class OrchestratorEngine:
         # Start supervisor first
         await self.supervisor.start()
 
-        # Start all registered bots
-        for bot in self.supervisor.bots.values():
+        # Start all registered bots. The journal and the notifier listen first: as it starts, the execution bot books
+        # stops that filled while the fleet was off, and a bot ignores every event until it runs. (Starting a running
+        # bot again does nothing.)
+        for bot in [self.journal_bot, self.notifier_bot, *self.supervisor.bots.values()]:
             await bot.start()
 
         # Build telegram if token provided

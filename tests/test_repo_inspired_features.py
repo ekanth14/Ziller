@@ -39,6 +39,37 @@ def test_stoploss_guard_locks_all_pairs():
     assert locked and any("STOPLOSSGUARD" in r for r in reasons)
 
 
+def test_a_coin_sold_because_it_was_held_too_long_is_not_a_stop_loss():
+    """23 Dec 2026: one stop-loss and two timed exits paused all buying for two hours ("STOP" is in "TIME_STOP")."""
+    clk = Clock()
+    pm = ProtectionManager(ProtectionConfig(cooldown_minutes=0, stoploss_limit=3), clock=clk)
+    for sym, reason in (("SOXSBUSDT", "STOP_LOSS"), ("ENAUSDT", "TIME_STOP"), ("ONDOUSDT", "TIME_STOP")):
+        pm.record_close(sym, -0.008, -0.05, reason)
+        clk.t += 10
+    assert not pm.is_locked("ZZZUSDT")[0]
+    pm.record_close("B2USDT", -0.01, -0.05, "STOP_LOSS")
+    assert not pm.is_locked("ZZZUSDT")[0]                      # two real stop-losses: still below the limit
+    pm.record_close("C3USDT", -0.01, -0.05, "STOP_LOSS")
+    locked, reasons = pm.is_locked("ZZZUSDT")
+    assert locked and "3 stop-losses in 6 h" in reasons[0]     # the third real one pauses everything, as before
+
+
+def test_timed_exits_do_not_lock_a_single_coin_as_stop_losses():
+    clk = Clock()
+    pm = ProtectionManager(ProtectionConfig(cooldown_minutes=0, stoploss_limit=3, lowprofit_trades=99), clock=clk)
+    for _ in range(3):
+        pm.record_close("ENAUSDT", -0.008, -0.05, "TIME_STOP")
+        clk.t += 60
+    assert not pm.is_locked("ENAUSDT")[0]
+
+
+def test_a_trailed_stop_that_sold_at_a_profit_is_not_a_stop_loss():
+    pm = ProtectionManager(ProtectionConfig(cooldown_minutes=0, stoploss_limit=3), clock=Clock())
+    for sym in ("A1USDT", "B2USDT", "C3USDT"):
+        pm.record_close(sym, 0.004, 0.02, "STOP_LOSS")
+    assert not pm.is_locked("ZZZUSDT")[0]
+
+
 def test_low_profit_pair_lock_and_drawdown_guard():
     clk = Clock()
     pm = ProtectionManager(ProtectionConfig(cooldown_minutes=0, stoploss_limit=99, lowprofit_trades=3,

@@ -7,7 +7,8 @@ Guards
 - CooldownPeriod   : after ANY exit on a pair, lock that pair for `cooldown_minutes`.
 - StoplossGuard    : if >= `stoploss_limit` stop-loss exits happen within `stoploss_lookback_minutes`
                      -> lock ALL pairs (global) for `stoploss_lock_minutes`; per pair as well when
-                     a single pair alone hits the limit.
+                     a single pair alone hits the limit. A coin sold because it was held too long
+                     (TIME_STOP) is not a stop-loss.
 - LowProfitPairs   : if a pair's last `lowprofit_trades` trades within `lowprofit_lookback_hours`
                      sum to <= `lowprofit_required` (fraction), lock that pair for `lowprofit_lock_hours`.
 - MaxDrawdown      : if realised drawdown of the closed-trade equity curve within `drawdown_lookback_hours`
@@ -48,6 +49,12 @@ class ClosedTrade:
     pnl_pct: float          # fraction, e.g. -0.012
     pnl_usd: float
     exit_reason: str
+
+    @property
+    def is_stop_loss(self) -> bool:
+        """Sold at a loss by its stop. TIME_STOP only means the holding time ran out; any other STOP reason counts."""
+        reason = self.exit_reason.upper()
+        return self.pnl_pct < 0 and "STOP" in reason and reason != "TIME_STOP"
 
 
 @dataclass
@@ -114,7 +121,7 @@ class ProtectionManager:
                 self._add_lock(symbol, c.cooldown_minutes, f"Cooldown {c.cooldown_minutes:.0f} min after exit", "CooldownPeriod", now)
             # StoplossGuard (global and per pair)
             window = now - c.stoploss_lookback_minutes * 60
-            stops = [t for t in self.trades if t.closed_at >= window and "STOP" in t.exit_reason.upper() and t.pnl_pct < 0]
+            stops = [t for t in self.trades if t.closed_at >= window and t.is_stop_loss]
             if len(stops) >= c.stoploss_limit:
                 self._add_lock(GLOBAL, c.stoploss_lock_minutes,
                                f"{len(stops)} stop-losses in {c.stoploss_lookback_minutes / 60:.0f} h", "StoplossGuard", now)
