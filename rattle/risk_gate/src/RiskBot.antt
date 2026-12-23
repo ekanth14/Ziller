@@ -1,0 +1,521 @@
+-- Machine-checked proofs about RiskBot, the bot that decides every order of the fleet, in AnTT.
+--
+-- The model follows cryptoscope/orchestrator/bots/risk_bot.py RiskBot._evaluate_risk, gate by gate and in the same
+-- order, with the events that change its books. Money is in whole cents; shares and multipliers are in basis points
+-- (1/100 of a percent), so 10000 is the whole. The outside opinions (AI verdict, meta-label, lessons, strategy
+-- controllers, fund profile, protections, testnet price) are free inputs: the theorems hold whatever they answer.
+-- What is proved is this model, not the Python text: tests/test_riskbot_proofs.py runs both on the same random trades.
+-- The model has no NaN and no negative account. A decision and its fill count as one step (see `play`).
+--
+-- Check it with:  wsl -d Ubuntu --exec sh rattle/risk_gate/check_wsl.sh
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use leb, ltb
+from native.Nat use div-mul-le_self, le_of_mul-le-mul_right, mul-le-mul_left, mul-le-mul_right
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Path use refl, ◌≡◌
+
+record Limits : Type 0 where
+  daily_loss_bps : ℕ
+  drawdown_bps : ℕ
+  max_positions : ℕ
+  max_entries : ℕ
+  order_bps : ℕ              -- largest single order, as a share of the account
+  coin_bps : ℕ               -- most in one coin
+  edge_order_bps : ℕ         -- largest single order of a strategy with a proven edge
+  open_risk_bps : ℕ          -- most that may be lost if every stop is hit; 0 switches the rule off
+  min_stop_bps : ℕ
+  min_order : ℕ              -- the exchange minimum
+  min_floor : ℕ              -- the minimum that a scaled-down order is raised to
+  floor_on : Bool
+  enforce_verdict : Bool     -- off in paper test mode
+  lessons_shrink_only : Bool -- on for TESTNET
+  caution_bps : ℕ
+
+record Book : Type 0 where
+  halted : Bool
+  breaker : Bool             -- daily-loss breaker
+  latched : Bool             -- drawdown breaker
+  initial : ℕ
+  nav : ℕ
+  peak : ℕ
+  won : ℕ                    -- today's closed profits
+  lost : ℕ                   -- today's closed losses
+  entries : ℕ
+  positions : ℕ
+
+record Trade : Type 0 where
+  buy : Bool
+  prices_ok : Bool
+  held : Bool                -- the coin is already held
+  held_usd : ℕ
+  open_risk : ℕ              -- what the other open positions lose at their stops
+  correlated : Bool
+  stop_bps : ℕ
+  wanted : ℕ                 -- the size before any limit: fixed-risk or Kelly sizing, or the operator's amount
+  dust : ℕ
+  manual : Bool
+  verdict_ok : Bool
+  meta_veto : Bool
+  venue_gap : Bool
+  locked : Bool
+  lesson_veto : Bool
+  lesson_bps : ℕ
+  controller_veto : Bool
+  controller_room : ℕ
+  edge : ℕ                   -- the strategy's size multiplier
+  fund_veto : Bool
+  fund_room : ℕ
+  flow_bps : ℕ               -- toxic flow or volatility
+  meme_bps : ℕ
+  shaved : ℕ                 -- lost by rounding the quantity down
+
+share : ℕ → ℕ → ℕ
+share m bps = m * bps / 10000
+
+-- ---------------------------------------------------------------- the size, limit by limit
+coin_max : Limits → Book → ℕ
+coin_max c b = share b.nav c.coin_bps
+
+over_coin : Limits → Book → Trade → Bool
+over_coin c b t = ltb (coin_max c b) (t.held_usd + t.wanted)
+
+after_coin : Limits → Book → Trade → ℕ
+after_coin c b t = cond (over_coin c b t) (coin_max c b - t.held_usd) t.wanted
+
+after_controller : Limits → Book → Trade → ℕ
+after_controller c b t = min (after_coin c b t) t.controller_room
+
+edge_of : Trade → ℕ
+edge_of t = cond t.manual 10000 (min 20000 (max 2500 t.edge))
+
+grows : Trade → Bool
+grows t = ltb 10000 (edge_of t)
+
+after_edge : Limits → Book → Trade → ℕ
+after_edge c b t = cond (grows t) (share (after_controller c b t) (edge_of t)) (after_controller c b t)
+
+order_cap_bps : Limits → Trade → ℕ
+order_cap_bps c t = cond (grows t) (min c.edge_order_bps (share c.order_bps (edge_of t))) c.order_bps
+
+coin_cap : Limits → Book → Trade → ℕ
+coin_cap c b t = cond (grows t) (max (coin_max c b) (share b.nav (order_cap_bps c t))) (coin_max c b)
+
+after_fund : Limits → Book → Trade → ℕ
+after_fund c b t = cond t.manual (after_edge c b t) (min (after_edge c b t) t.fund_room)
+
+after_caps : Limits → Book → Trade → ℕ
+after_caps c b t = min (after_fund c b t) (min (share b.nav (order_cap_bps c t)) (coin_cap c b t - t.held_usd))
+
+risk_room : Limits → Book → Trade → ℕ
+risk_room c b t = share b.nav c.open_risk_bps - t.open_risk
+
+after_risk : Limits → Book → Trade → ℕ
+after_risk c b t =
+    cond (ltb 0 c.open_risk_bps && ltb (risk_room c b t * 10000) (after_caps c b t * t.stop_bps))
+      (risk_room c b t * 10000 / t.stop_bps)
+      (after_caps c b t)
+
+-- a multiplier can only shrink: whatever comes in, at most the whole is used
+shrink : ℕ → ℕ → ℕ
+shrink m bps = share m (min 10000 bps)
+
+lesson_cut : Limits → Trade → ℕ
+lesson_cut c t =
+    cond (t.lesson_veto && c.lessons_shrink_only)
+      (min c.caution_bps (cond (ltb 0 t.lesson_bps) (min 10000 t.lesson_bps) 10000))
+      t.lesson_bps
+
+after_cuts : Limits → Book → Trade → ℕ
+after_cuts c b t =
+    shrink (shrink (shrink (shrink (after_risk c b t) t.flow_bps) (lesson_cut c t)) t.meme_bps) (edge_of t)
+
+-- a cut that lands under the exchange minimum is raised to it, but only where the uncut size had room for that
+after_floor : Limits → Book → Trade → ℕ
+after_floor c b t =
+    cond (c.floor_on && ltb (after_cuts c b t) c.min_floor && leb c.min_floor (after_risk c b t))
+      c.min_floor
+      (after_cuts c b t)
+
+size : Limits → Book → Trade → ℕ
+size c b t = after_floor c b t - t.shaved
+
+-- ---------------------------------------------------------------- the reasons to refuse
+daily_hit : Limits → Book → Bool
+daily_hit c b = leb (b.initial * c.daily_loss_bps + b.won * 10000) (b.lost * 10000)
+
+drawdown_hit : Limits → Book → Bool
+drawdown_hit c b = leb (c.drawdown_bps * b.peak) ((b.peak - b.nav) * 10000)
+
+-- opinions: the AI debate, the meta-label model, lessons, the strategy's own settings, the fund profile, protections
+opinion_veto : Limits → Trade → Bool
+opinion_veto c t =
+    (c.enforce_verdict && (not t.verdict_ok || t.meta_veto))
+    || t.venue_gap
+    || t.locked
+    || (t.lesson_veto && not c.lessons_shrink_only)
+    || t.controller_veto
+    || (not t.manual && t.fund_veto)
+
+book_veto : Limits → Book → Trade → Bool
+book_veto c b t =
+    (t.buy && not t.held && leb c.max_entries b.entries)
+    || daily_hit c b
+    || (b.latched || drawdown_hit c b)
+    || (t.buy && t.held)
+    || (not t.held && leb c.max_positions b.positions)
+    || t.correlated
+    || ltb t.stop_bps c.min_stop_bps
+
+size_veto : Limits → Book → Trade → Bool
+size_veto c b t =
+    (over_coin c b t && ltb (coin_max c b - t.held_usd) t.dust)
+    || (ltb 0 c.open_risk_bps && leb (risk_room c b t) 0)
+    || leb (size c b t) 0
+    || ltb (size c b t) c.min_order
+
+approved : Limits → Book → Trade → Bool
+approved c b t =
+    not b.halted && t.prices_ok && not (opinion_veto c t) && not (book_veto c b t) && not (size_veto c b t)
+
+-- ---------------------------------------------------------------- facts about the size, used below
+share_bound : (m bps : ℕ) → share m bps * 10000 ≤ m * bps
+unfolding share
+share_bound m bps = omega
+
+capped : (b : ℕ) → min 10000 b ≤ 10000
+capped b = omega
+
+shrink_only_shrinks : (m bps : ℕ) → shrink m bps ≤ m
+unfolding shrink share
+shrink_only_shrinks m bps = omega (mul-le-mul_left m (capped bps))
+
+cuts_only_shrink : (c : Limits) (b : Book) (t : Trade) → after_cuts c b t ≤ after_risk c b t
+unfolding after_cuts
+cuts_only_shrink c b t =
+  omega
+    (shrink_only_shrinks (shrink (shrink (shrink (after_risk c b t) t.flow_bps) (lesson_cut c t)) t.meme_bps) (edge_of t),
+     shrink_only_shrinks (shrink (shrink (after_risk c b t) t.flow_bps) (lesson_cut c t)) t.meme_bps,
+     shrink_only_shrinks (shrink (after_risk c b t) t.flow_bps) (lesson_cut c t),
+     shrink_only_shrinks (after_risk c b t) t.flow_bps)
+
+size_within_risk_size : (c : Limits) (b : Book) (t : Trade) → size c b t ≤ after_risk c b t
+unfolding size after_floor
+size_within_risk_size c b t = grind_qf (cuts_only_shrink c b t)
+
+quotient_below : (r s k : ℕ) → r < k * s → r / s ≤ k
+quotient_below r s k h = grind (div-mul-le_self r s, le_of_mul-le-mul_right)
+
+risk_size_within_caps : (c : Limits) (b : Book) (t : Trade) → after_risk c b t ≤ after_caps c b t
+unfolding after_risk
+risk_size_within_caps c b t =
+  grind_qf (quotient_below (risk_room c b t * 10000) t.stop_bps (after_caps c b t))
+
+size_within_caps : (c : Limits) (b : Book) (t : Trade) → size c b t ≤ after_caps c b t
+size_within_caps c b t = omega (size_within_risk_size c b t, risk_size_within_caps c b t)
+
+-- ---------------------------------------------------------------- what is proved about one decision
+-- 1. While the emergency halt is on, nothing is approved.
+halt_blocks : (c : Limits) (b : Book) (t : Trade) → b.halted ≡ true → approved c b t ≡ false
+unfolding approved
+halt_blocks c b t h = grind_qf
+
+-- 2. Nothing is approved once the drawdown breaker is on, or at the drawdown limit itself.
+drawdown_blocks : (c : Limits) (b : Book) (t : Trade) → b.latched ≡ true → approved c b t ≡ false
+unfolding approved book_veto
+drawdown_blocks c b t h = grind_qf
+
+approved_means_drawdown_ok :
+    (c : Limits) (b : Book) (t : Trade) → approved c b t ≡ true → (b.peak - b.nav) * 10000 < c.drawdown_bps * b.peak
+unfolding approved book_veto drawdown_hit
+approved_means_drawdown_ok c b t ok = grind_qf
+
+-- 3. Nothing is approved while today's closed losses, less today's closed profits, are at the daily limit.
+approved_means_daily_loss_ok :
+    (c : Limits) (b : Book) (t : Trade)
+    → approved c b t ≡ true → b.lost * 10000 < b.initial * c.daily_loss_bps + b.won * 10000
+unfolding approved book_veto daily_hit
+approved_means_daily_loss_ok c b t ok = grind_qf
+
+-- 4. An approved buy is a new coin, and there is still room for one more position and one more entry today.
+approved_buy_has_room :
+    (c : Limits) (b : Book) (t : Trade)
+    → approved c b t ≡ true
+    → t.buy ≡ true
+    → (t.held ≡ false) × (b.positions < c.max_positions) × (b.entries < c.max_entries)
+unfolding approved book_veto
+approved_buy_has_room c b t ok buys = grind_qf
+
+-- 5. No order is larger than the order limit. Only a strategy with a proven edge may use the larger edge limit.
+order_limit : Limits → Trade → ℕ
+order_limit c t = cond (grows t) c.edge_order_bps c.order_bps
+
+cap_within_limit : (c : Limits) (t : Trade) → order_cap_bps c t ≤ order_limit c t
+unfolding order_cap_bps order_limit
+cap_within_limit c t = grind_qf
+
+caps_within_order_share : (c : Limits) (b : Book) (t : Trade) → after_caps c b t ≤ share b.nav (order_cap_bps c t)
+unfolding after_caps
+caps_within_order_share c b t = omega
+
+size_within_order_limit :
+    (c : Limits) (b : Book) (t : Trade) → size c b t * 10000 ≤ b.nav * order_limit c t
+size_within_order_limit c b t =
+  omega
+    (size_within_caps c b t, caps_within_order_share c b t, share_bound b.nav (order_cap_bps c t),
+     mul-le-mul_left b.nav (cap_within_limit c t))
+
+-- An order that the operator types in never gets the larger limit.
+manual_order_within_limit :
+    (c : Limits) (b : Book) (t : Trade) → t.manual ≡ true → size c b t * 10000 ≤ b.nav * c.order_bps
+unfolding order_limit grows edge_of
+manual_order_within_limit c b t m = rw (plain c t m) at (size_within_order_limit c b t)
+  where
+    plain : (c : Limits) (t : Trade) → t.manual ≡ true → order_limit c t ≡ c.order_bps
+    plain c t m = grind_qf
+
+-- 6. With what is already held, a coin never gets more than the coin limit (or one edge-sized order, if that is more).
+coin_limit : Limits → Trade → ℕ
+coin_limit c t = cond (grows t) (max c.coin_bps c.edge_order_bps) c.coin_bps
+
+coin_cap_within_limit : (c : Limits) (b : Book) (t : Trade) → coin_cap c b t * 10000 ≤ b.nav * coin_limit c t
+unfolding coin_cap coin_max coin_limit order_cap_bps
+coin_cap_within_limit c b t =
+  grind_qf
+    (share_bound b.nav c.coin_bps, share_bound b.nav (min c.edge_order_bps (share c.order_bps (edge_of t))),
+     mul-le-mul_left b.nav (left c.coin_bps c.edge_order_bps),
+     mul-le-mul_left b.nav (right c.coin_bps c.edge_order_bps (share c.order_bps (edge_of t))))
+  where
+    left : (x y : ℕ) → x ≤ max x y
+    left x y = omega
+    right : (x y z : ℕ) → min y z ≤ max x y
+    right x y z = omega
+
+caps_within_coin_room : (c : Limits) (b : Book) (t : Trade) → after_caps c b t ≤ coin_cap c b t - t.held_usd
+unfolding after_caps
+caps_within_coin_room c b t = omega
+
+approved_is_not_empty : (c : Limits) (b : Book) (t : Trade) → approved c b t ≡ true → 0 < size c b t
+unfolding approved size_veto
+approved_is_not_empty c b t ok = grind_qf
+
+coin_stays_within_limit :
+    (c : Limits) (b : Book) (t : Trade)
+    → approved c b t ≡ true → (t.held_usd + size c b t) * 10000 ≤ b.nav * coin_limit c t
+coin_stays_within_limit c b t ok =
+  omega
+    (approved_is_not_empty c b t ok, size_within_caps c b t, caps_within_coin_room c b t, coin_cap_within_limit c b t)
+
+-- 7. If every stop is hit at once, this one included, the loss stays within the open-risk limit.
+risk_size_within_room :
+    (c : Limits) (b : Book) (t : Trade)
+    → 0 < c.open_risk_bps → after_risk c b t * t.stop_bps ≤ risk_room c b t * 10000
+unfolding after_risk
+risk_size_within_room c b t on = grind_qf (div-mul-le_self (risk_room c b t * 10000) t.stop_bps)
+
+approved_has_risk_room :
+    (c : Limits) (b : Book) (t : Trade) → approved c b t ≡ true → 0 < c.open_risk_bps → 0 < risk_room c b t
+unfolding approved size_veto
+approved_has_risk_room c b t ok on = grind_qf
+
+total_risk_within_limit :
+    (c : Limits) (b : Book) (t : Trade)
+    → approved c b t ≡ true
+    → 0 < c.open_risk_bps
+    → t.open_risk * 10000 + size c b t * t.stop_bps ≤ b.nav * c.open_risk_bps
+unfolding risk_room
+total_risk_within_limit c b t ok on =
+  omega
+    (approved_has_risk_room c b t ok on, risk_size_within_room c b t on, share_bound b.nav c.open_risk_bps,
+     mul-le-mul_right t.stop_bps (size_within_risk_size c b t))
+
+-- 8. An approved order is one that the exchange accepts, and its stop is not too tight.
+approved_is_a_real_order :
+    (c : Limits) (b : Book) (t : Trade)
+    → approved c b t ≡ true → (c.min_order ≤ size c b t) × (c.min_stop_bps ≤ t.stop_bps) × (t.prices_ok ≡ true)
+unfolding approved size_veto book_veto
+approved_is_a_real_order c b t ok = grind_qf
+
+-- 9. The AI can only block. What passes with its opinion also passes without it, at the same size.
+without_ai : Trade → Trade
+without_ai t = record t { verdict_ok = true; meta_veto = false }
+
+ai_only_blocks :
+    (c : Limits) (b : Book) (t : Trade)
+    → approved c b t ≡ true
+    → (approved c b (without_ai t) ≡ true) × (size c b (without_ai t) ≡ size c b t)
+unfolding approved opinion_veto book_veto size_veto without_ai over_coin risk_room size after_floor after_cuts after_risk
+  after_caps after_fund after_edge after_controller after_coin order_cap_bps coin_cap grows edge_of lesson_cut
+ai_only_blocks c b t ok = (grind_qf, refl)
+
+-- Every objection blocks: an approved trade is one that nobody objected to. (The AI's opinion counts unless paper test
+-- mode switches it off, a lesson unless TESTNET turns it into a smaller size, the fund profile not for manual orders.)
+approved_means_no_objection :
+    (c : Limits) (b : Book) (t : Trade)
+    → approved c b t ≡ true
+    → (t.venue_gap ≡ false) × (t.locked ≡ false) × (t.controller_veto ≡ false) × (t.correlated ≡ false)
+      × (c.enforce_verdict ≡ true → t.verdict_ok ≡ true)
+      × (c.enforce_verdict ≡ true → t.meta_veto ≡ false)
+      × (c.lessons_shrink_only ≡ false → t.lesson_veto ≡ false)
+      × (t.manual ≡ false → t.fund_veto ≡ false)
+unfolding approved opinion_veto book_veto
+approved_means_no_objection c b t ok = grind_qf
+
+-- 10. Without a proven edge, a strategy never gets more than its own budget has room for.
+size_within_budget :
+    (c : Limits) (b : Book) (t : Trade) → grows t ≡ false → size c b t ≤ t.controller_room
+unfolding after_caps after_fund after_edge after_controller
+size_within_budget c b t plain = grind_qf (size_within_caps c b t)
+
+-- ---------------------------------------------------------------- what is proved about any run of events
+data Event : Type 0 where
+  ask : Trade → Event          -- RiskBot decides, and an approved buy is filled before anything else happens
+  close_won close_lost : ℕ → Event
+  mark : ℕ → Event             -- the account's worth is measured
+  new_day : Event
+
+close : Limits → Book → ℕ → ℕ → Book
+close c b win loss =
+    record b { nav = nav'; peak = max b.peak nav'; won = b.won + win; lost = b.lost + loss;
+               positions = b.positions - 1;
+               breaker = b.breaker || leb (b.initial * c.daily_loss_bps + (b.won + win) * 10000) ((b.lost + loss) * 10000) }
+  where
+    nav' : ℕ
+    nav' = b.nav + win - loss
+
+opens : Limits → Book → Trade → Bool
+opens c b t = approved c b t && t.buy && not t.held
+
+play : Limits → Event → Book → Book
+play c (ask t) b =
+    record b { latched = b.latched || (not b.halted && t.prices_ok && drawdown_hit c b);
+               positions = cond (opens c b t) (b.positions + 1) b.positions;
+               entries = cond (opens c b t) (b.entries + 1) b.entries }
+play c (close_won x) b = close c b x 0
+play c (close_lost x) b = close c b 0 x
+play c (mark n) b =
+    record b { nav = n; peak = max b.peak n;
+               latched = b.latched || leb (c.drawdown_bps * max b.peak n) ((max b.peak n - n) * 10000) }
+play c new_day b = record b { won = 0; lost = 0; entries = 0; breaker = false }
+
+data Events : Type 0 where
+  done : Events
+  then_ : Event → Events → Events
+
+run : Limits → Events → Book → Book
+run c done b = b
+run c (then_ e es) b = run c es (play c e b)
+
+-- 11. Once on, the drawdown breaker stays on through every event, a new day included. Only a reset by hand clears it.
+latch_survives : (c : Limits) (e : Event) (b : Book) → b.latched ≡ true → (play c e b).latched ≡ true
+unfolding play close
+latch_survives c (ask t) b on = grind_qf
+latch_survives c (close_won x) b on = on
+latch_survives c (close_lost x) b on = on
+latch_survives c (mark n) b on = grind_qf
+latch_survives c new_day b on = on
+
+latch_is_forever : (c : Limits) (es : Events) (b : Book) → b.latched ≡ true → (run c es b).latched ≡ true
+unfolding run
+latch_is_forever c done b on = on
+latch_is_forever c (then_ e es) b on = latch_is_forever c es (play c e b) (latch_survives c e b on)
+
+nothing_after_the_latch :
+    (c : Limits) (es : Events) (b : Book) (t : Trade) → b.latched ≡ true → approved c (run c es b) t ≡ false
+nothing_after_the_latch c es b t on = drawdown_blocks c (run c es b) t (latch_is_forever c es b on)
+
+-- 12. The highest account value never goes down, so a loss cannot hide an earlier peak.
+peak_survives : (c : Limits) (e : Event) (b : Book) → b.peak ≤ (play c e b).peak
+unfolding play close
+peak_survives c (ask t) b = omega
+peak_survives c (close_won x) b = omega
+peak_survives c (close_lost x) b = omega
+peak_survives c (mark n) b = omega
+peak_survives c new_day b = omega
+
+peak_never_falls : (c : Limits) (es : Events) (b : Book) → b.peak ≤ (run c es b).peak
+unfolding run
+peak_never_falls c done b = omega
+peak_never_falls c (then_ e es) b = omega (peak_survives c e b, peak_never_falls c es (play c e b))
+
+-- 13. Whatever happens, there are never more open positions, or more entries in a day, than the limits allow.
+Within : Limits → Book → Type 0
+Within c b = (b.positions ≤ c.max_positions) × (b.entries ≤ c.max_entries)
+
+opens_with_room :
+    (c : Limits) (b : Book) (t : Trade)
+    → opens c b t ≡ true → (b.positions < c.max_positions) × (b.entries < c.max_entries)
+unfolding opens approved book_veto
+opens_with_room c b t it_opens = grind_qf
+
+limits_survive : (c : Limits) (e : Event) (b : Book) → Within c b → Within c (play c e b)
+unfolding Within play close
+limits_survive c (ask t) b (p, e) = grind_qf (opens_with_room c b t)
+limits_survive c (close_won x) b (p, e) = omega
+limits_survive c (close_lost x) b (p, e) = omega
+limits_survive c (mark n) b (p, e) = omega
+limits_survive c new_day b (p, e) = omega
+
+limits_always_hold : (c : Limits) (es : Events) (b : Book) → Within c b → Within c (run c es b)
+unfolding run
+limits_always_hold c done b ok = ok
+limits_always_hold c (then_ e es) b ok = limits_always_hold c es (play c e b) (limits_survive c e b ok)
+
+-- ---------------------------------------------------------------- worked examples
+usual : Limits
+usual = record {
+  daily_loss_bps = 300; drawdown_bps = 1000; max_positions = 3; max_entries = 12; order_bps = 500; coin_bps = 1500;
+  edge_order_bps = 3300; open_risk_bps = 200; min_stop_bps = 50; min_order = 500; min_floor = 510; floor_on = true;
+  enforce_verdict = true; lessons_shrink_only = false; caution_bps = 5000 }
+
+fresh : Book
+fresh = record {
+  halted = false; breaker = false; latched = false; initial = 1000000; nav = 1000000; peak = 1000000; won = 0;
+  lost = 0; entries = 0; positions = 0 }
+
+-- a $10,000 account, stop 3% away: fixed-risk sizing asks for $1,666.66 and the 5% order limit makes it $500
+plain_buy : Trade
+plain_buy = record {
+  buy = true; prices_ok = true; held = false; held_usd = 0; open_risk = 0; correlated = false; stop_bps = 300;
+  wanted = 166666; dust = 10; manual = false; verdict_ok = true; meta_veto = false; venue_gap = false;
+  locked = false; lesson_veto = false; lesson_bps = 10000; controller_veto = false; controller_room = 1000000;
+  edge = 10000; fund_veto = false; fund_room = 1000000; flow_bps = 10000; meme_bps = 10000; shaved = 0 }
+
+-- 14. RiskBot is not simply always closed: this ordinary trade passes, at $500.
+a_normal_trade_passes : (approved usual fresh plain_buy ≡ true) × (size usual fresh plain_buy ≡ 50000)
+unfolding approved opinion_veto book_veto size_veto daily_hit drawdown_hit size after_floor after_cuts lesson_cut shrink
+  after_risk risk_room after_caps after_fund coin_cap order_cap_bps after_edge grows edge_of after_controller after_coin
+  over_coin coin_max share usual fresh plain_buy
+a_normal_trade_passes = (refl, refl)
+
+-- ---------------------------------------------------------------- known gaps, proved so that nobody relies on them
+-- A. The final decision never looks at the daily-loss breaker: on or off, the answer is the same. The breaker is asked
+--    before the AI debate (check_pre_trade_risk). If it trips during a debate and a profit then lifts the day back
+--    above the limit, that one trade still passes.
+breaker_is_not_asked : (c : Limits) (b : Book) (t : Trade) (x : Bool) → approved c (record b { breaker = x }) t ≡ approved c b t
+unfolding approved opinion_veto book_veto size_veto daily_hit drawdown_hit size after_floor after_cuts lesson_cut shrink
+  after_risk risk_room after_caps after_fund coin_cap order_cap_bps after_edge grows edge_of after_controller after_coin
+  over_coin coin_max share
+breaker_is_not_asked c b t x = refl
+
+-- B. A strategy with a proven edge can pass its own budget: the edge multiplies the size after the budget has cut it.
+--    Here the budget has $300 left and $600 is approved. The order limit above still holds.
+edge_buy : Trade
+edge_buy = record plain_buy { controller_room = 30000; edge = 20000 }
+
+edge_can_pass_the_budget : (approved usual fresh edge_buy ≡ true) × (size usual fresh edge_buy ≡ 60000)
+unfolding approved opinion_veto book_veto size_veto daily_hit drawdown_hit size after_floor after_cuts lesson_cut shrink
+  after_risk risk_room after_caps after_fund coin_cap order_cap_bps after_edge grows edge_of after_controller after_coin
+  over_coin coin_max share usual fresh plain_buy edge_buy
+edge_can_pass_the_budget = (refl, refl)
+
+-- C. Orders that are approved but not filled yet are not counted. With one position free, two trades are both approved
+--    if the second is decided before the first is filled. So 13 needs each fill to come before the next decision.
+nearly_full : Book
+nearly_full = record fresh { positions = 2 }
+
+two_approvals_for_one_place :
+    (approved usual nearly_full plain_buy ≡ true) × (approved usual nearly_full (record plain_buy { open_risk = 100 }) ≡ true)
+unfolding approved opinion_veto book_veto size_veto daily_hit drawdown_hit size after_floor after_cuts lesson_cut shrink
+  after_risk risk_room after_caps after_fund coin_cap order_cap_bps after_edge grows edge_of after_controller after_coin
+  over_coin coin_max share usual fresh plain_buy nearly_full
+two_approvals_for_one_place = (refl, refl)

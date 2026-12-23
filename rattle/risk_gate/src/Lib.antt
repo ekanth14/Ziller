@@ -6,6 +6,8 @@
 -- The model has no NaN and no negative amounts. The Python gate must be given real, finite numbers for it to apply.
 --
 -- Check it with:  wsl -d Ubuntu --exec sh rattle/risk_gate/check_wsl.sh
+mod RiskBot   -- the same for RiskBot, which decides the fleet's orders
+
 from Prim.Native.Nat use max, ℕ, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
 from native.Bool use leb, ltb
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌

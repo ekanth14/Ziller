@@ -400,7 +400,7 @@ Python is the **source of truth and the fallback**. Each other language does the
 | Rust | The slow loops of the strategy search: permutation test, jump-model regimes, regime labels (`rust/`, loaded by `core/quant/rustcore.py`) | `python rust/build.py` | `ZILLERS_NO_RUST=1` |
 | C++ | Simulation kernels: Hurst, Monte-Carlo drawdown, HMM (`native/src/zillers_native.cpp`, loaded by `core/quant/native.py`) | `python native/build.py` | `ZILLERS_NO_NATIVE=1` |
 | OCaml | Second opinion on the pre-trade rules (10.6) | `ocaml/risk_gate/build_wsl.sh` | not in the order path |
-| AnTT, the proof language of Anthropic's Rattle | Proofs about the pre-trade rules (10.6) | `rattle/risk_gate/check_wsl.sh` checks them | never runs in ZILLERS |
+| AnTT, the proof language of Anthropic's Rattle | Proofs about the risk governor and RiskBot (10.6) | `rattle/risk_gate/check_wsl.sh` checks them | never runs in ZILLERS |
 | Python | Everything else: exchange and LLM calls, bots, dashboard, pandas and ML models | | |
 
 The Rust functions return exactly what Python returns, bit for bit (`tests/test_rust_core.py`): they reproduce numpy's random stream and the summation order of numpy and CPython. At load the library's shuffle is compared with numpy's; if a numpy update changes the stream, the Python code runs instead. The strategy search of one coin (166 strategies, 5,760 bars) took 50.9 s in Python and 23.4 s with Rust, with identical output (measured 2026-12-22). The learning agent's search now also skips the report statistics it never reads (`run_lab(detail=False, catalog=False)`) and runs a base strategy once for all its variants (`position_runner`): 23.8 s became 6.2 s on real BTC candles, with the same gate results.
@@ -462,6 +462,21 @@ Evaluated fail-closed in order: emergency halt, stale feed (> 5 s), cross-feed d
 A strongly-typed re-implementation of `check_pre_trade` run **beside** the Python governor purely to detect divergence. It has no authority over orders. Both run in the start-up self-test only: orders are decided by `RiskBot.check_pre_trade_risk`.
 
 `rattle/risk_gate/src/Lib.antt` holds machine-checked proofs about a whole-number model of the same rules: a halt blocks everything and is never lifted by the gate, an allowed entry stays within the position cap, nothing passes at the daily-loss or drawdown limit, the peak never falls, and a second gate can only block. The proofs assume finite, non-negative inputs. `RiskGovernor.check_pre_trade` itself does not check that: a NaN, or an account with zero equity and no earlier peak, passes it.
+
+`rattle/risk_gate/src/RiskBot.antt` does the same for **RiskBot**, which decides the fleet's orders. The model follows `RiskBot._evaluate_risk` gate by gate, sizing included, and the events that change its books. The outside opinions (AI verdict, meta-label, lessons, strategy settings, fund profile, protections, testnet price) are free inputs, so the theorems hold whatever they answer. Proved:
+
+* Nothing is approved while the emergency halt or the drawdown breaker is on, at the drawdown limit, or while the day's closed trades are at the daily-loss limit.
+* No order is larger than the order limit, a coin never gets more than the coin limit, and if every stop is hit the loss stays within the open-risk limit. An operator's typed amount obeys the same limits. A strategy with a proven edge may use the larger edge limit.
+* An approved trade is one that nobody objected to. The AI can only block: what passes with its opinion also passes without it, at the same size.
+* After any run of events, the drawdown breaker is still on once it was on, the peak has not fallen, and there are never more positions or daily entries than the limits allow.
+
+`tests/test_riskbot_proofs.py` puts 800 random trades and 150 random runs of events through both the real RiskBot and the model and compares every answer; it is skipped where AnTT is not built. The model has no NaN: a NaN account value makes `_evaluate_risk` raise, so nothing is sent, but a NaN in the day's closed profit passes the daily-loss check.
+
+Three gaps came out of it. They are proved in the file too, so that nobody relies on what does not hold:
+
+* **Daily-loss breaker.** Only the check before the AI debate asks it; the final decision looks at the day's profit instead. If the breaker trips during a debate and a profit then lifts the day back above the limit, that one trade still passes.
+* **Strategy budget.** The edge multiplier (up to 2x) is applied after the budget has cut the size, so such a strategy can get up to twice what its `budget_pct` has room for. The order, coin and open-risk limits still hold.
+* **Orders waiting to fill.** Approved orders that are not filled yet are not counted. With one place free, two trades can both be approved. This matters most for paper maker entries, which can rest for a minute.
 
 ### 10.7 Execution model
 
