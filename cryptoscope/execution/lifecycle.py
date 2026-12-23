@@ -76,6 +76,17 @@ class TestnetLifecycle:
         return (f'TESTNET_PRICE_GAP: {intent.symbol} on testnet is {abs(worst)*100:.2f}% '
                 f'{"below" if worst<0 else "above"} the real price (limit {limit*100:.2f}%, half the stop distance)')
 
+    def testnet_size_reason(self,intent,approved_quantity):
+        """Why this order is too small once rounded to the exchange's steps, or None. It has to be large enough to buy and
+        still at its stop, or the stop order is refused. Any other problem is left to the entry, which halts for a review."""
+        try:rules=self._rules(intent.symbol)
+        except Exception:return None
+        try:rules.quantity(rules.quantity(approved_quantity,intent.entry_price),intent.stop_loss)
+        except ValueError:
+            return (f'TOO_SMALL_TO_PROTECT: {float(approved_quantity)*intent.entry_price:.2f} USDT of {intent.symbol}, rounded down to '
+                    f'steps of {rules.market_step}, would be outside the exchange limits when bought or at its stop')
+        return None
+
     def _testnet_entry(self,intent,approved_quantity):
         symbol=intent.symbol;rules=self._rules(symbol)
         if intent.direction!='BUY' or symbol in self.active_positions:raise ValueError('Spot entry conflicts with known exposure')

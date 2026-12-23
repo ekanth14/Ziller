@@ -259,7 +259,7 @@ For TESTNET, the testnet account is a critical check too.
 | Feature | What it does |
 | :--- | :--- |
 | **Scanner and autopilot** | Ranks coins and rescans every 4 hours. The autopilot changes the fleet's coins only when no position is open |
-| **Your coin list** | Pin coins to always trade. BTC, ETH and SOL are left out by default |
+| **Your coin list** | Pin coins to always trade, or keep coins out with `ZILLERS_EXCLUDE_SYMBOLS` |
 | **Meme coins** | The most-traded ones join at half size. You choose how many (0 to 10) and how much trading they need |
 | **Realistic paper fills** | Uses the live bid, ask and order book, and refuses wide spreads |
 | **Manual trades** | The admin can buy, close, move a paper position's stop or target, and pause new trades |
@@ -357,12 +357,13 @@ There are also **Live** (open trades and the bots' work), **Bots** (grid and DCA
 | Daily loss limit | 3% of the account, then no new trades until the next day (UTC) |
 | Drawdown limit | 10%, then no new trades |
 | Correlation with open positions | at most 0.85. Known only for BTC, ETH and SOL, so it does not cover other coins |
-| Coins the scanner may pick | at least $10 million traded in 24 hours, a spread of at most 0.15%, and $5,000 of orders near the price |
+| Coins the scanner may pick | up to 100 coins, each with at least $10 million traded in 24 hours, a spread of at most 0.15%, and $5,000 of orders near the price |
 
-You can lift the limit on the number of trades for PAPER and TESTNET. The account's own money is then the limit, and every other rule in the table stays. Meme coins have their own settings. Restart the fleet to apply a change:
+You can lift the limit on the number of trades for PAPER and TESTNET. The account's own money is then the limit, and every other rule in the table stays. You can also let the scanner pick more coins by lowering the volume they need, to $1 million at the least. The spread, order-book and cost checks stay. Meme coins have their own settings. Restart the fleet to apply a change:
 
 ```powershell
 python -m cryptoscope.execution.paper_capital --position-limit off
+python -m cryptoscope.desk.fleet_coins --picks 100 --min-volume 1000000
 python -m cryptoscope.desk.meme_coins --picks 10 --min-volume 1000000
 ```
 
@@ -450,7 +451,7 @@ Set these in `.env`.
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Address of Ollama |
 | `OLLAMA_MODEL` | `qwen3:8b` | Local model |
 | `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `CEREBRAS_API_KEY`, `NVIDIA_API_KEY`, `MISTRAL_API_KEY` | none | Optional free cloud models, tried before Ollama. See the [router guide](docs/LLM_ROUTER.md) |
-| `ZILLERS_EXCLUDE_SYMBOLS` | BTC, ETH, SOL | Coins the fleet never trades. `none` allows all |
+| `ZILLERS_EXCLUDE_SYMBOLS` | none | Coins the fleet never trades, for example `BTCUSDT,ETHUSDT` |
 | `ZILLERS_TRADE_PROFILE` | `SCALP` | `SCALP` aims for 0.5–1% within 4 hours. `SWING` aims for twice the stop within 12 hours |
 | `ZILLERS_MAX_TRADES_PER_DAY` | `12` | New positions per day |
 | `ZILLERS_EDGE_MAX_ORDER_PCT` | `0.33` | Ceiling for the larger orders of a strategy with a proven profit, as a share of the account. They also never exceed twice the normal limit. `0.05` keeps every order at the normal limit |

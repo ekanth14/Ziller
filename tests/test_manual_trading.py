@@ -140,9 +140,10 @@ def test_fleet_coin_settings(tmp_path):
     with pytest.raises(ValueError):
         fc.save(["BTC"], 5, "a", path=tmp_path / "c.json")
     with pytest.raises(ValueError):
-        fc.save([], 50, "a", path=tmp_path / "c.json")
+        fc.save([], 101, "a", path=tmp_path / "c.json")
     assert fc.merge(["AUSDT"], ["BUSDT", "AUSDT", "CUSDT"], 2) == ["AUSDT", "BUSDT"]
-    assert fc.load(tmp_path / "missing.json") == {"pinned": [], "scanner_picks": 10, "updated_by": None, "updated_at": None}
+    assert fc.load(tmp_path / "missing.json") == {"pinned": [], "scanner_picks": 10, "min_volume": 10_000_000.0,
+                                                  "updated_by": None, "updated_at": None}
 
 
 @pytest.fixture()
@@ -184,7 +185,7 @@ def _post(base, path, body, token=None, csrf=None):
         return e.code, json.loads(e.read() or b"{}")
 
 
-def test_live_controls_require_admin_csrf_and_password(server):
+def test_live_controls_require_admin_csrf_and_password(server, monkeypatch):
     base, token, csrf, tmp = server
     body = {"symbol": "XRPUSDT", "usd": 50, "stop_pct": 1, "target_pct": 2}
     assert _post(base, "/api/live/manual", body)[0] == 401                                     # no session
@@ -193,9 +194,10 @@ def test_live_controls_require_admin_csrf_and_password(server):
     assert code == 401 and "password" in out["error"].lower()
     code, out = _post(base, "/api/live/manual", {**body, "password": "AdminSuperSecurePass2026!#"}, token, csrf)
     assert code == 409                                    # right password, but halted or no fleet: nothing sent
+    monkeypatch.setenv("ZILLERS_EXCLUDE_SYMBOLS", "BTCUSDT")
     code, out = _post(base, "/api/live/coins", {"pinned": ["BTCUSDT"], "scanner_picks": 5,
                                                 "password": "AdminSuperSecurePass2026!#"}, token, csrf)
-    assert code == 400 and "Excluded" in out["error"]                                          # BTC/ETH/SOL excluded
+    assert code == 400 and "Excluded" in out["error"]                                          # a coin the operator keeps out
 
 
 def test_a_command_is_never_executed_twice(tmp_path):

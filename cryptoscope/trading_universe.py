@@ -1,8 +1,7 @@
 """Which symbols the autotrader may trade.
 
-The operator excluded BTC, ETH and SOL from autotrading. Override with the environment variable
-ZILLERS_EXCLUDE_SYMBOLS (comma or space separated, e.g. "BTCUSDT,ETHUSDT"); set it to "none" to
-exclude nothing. The desk, charts, markets page and Strategy Lab still show every coin; this list
+Nothing is excluded: the operator allowed BTC, ETH and SOL again on 2026-12-23. To keep coins out, set the
+environment variable ZILLERS_EXCLUDE_SYMBOLS (comma or space separated, e.g. "BTCUSDT,ETHUSDT"). The desk, charts, markets page and Strategy Lab still show every coin; this list
 only controls what the scanner may pick and what the fleet may start on.
 """
 from __future__ import annotations
@@ -11,7 +10,7 @@ import os
 import re
 from typing import FrozenSet, Iterable, List, Tuple
 
-DEFAULT_EXCLUDED: Tuple[str, ...] = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+DEFAULT_EXCLUDED: Tuple[str, ...] = ()
 
 
 def excluded_symbols() -> FrozenSet[str]:

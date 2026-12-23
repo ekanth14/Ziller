@@ -2,7 +2,7 @@
 
 Workflow
 1. Universe   - every TRADING spot pair quoted in USDT (one /api/v3/ticker/24hr call).
-2. Filters    - drop operator-excluded symbols (BTC/ETH/SOL by default, see cryptoscope.trading_universe),
+2. Filters    - drop operator-excluded symbols (none by default, see cryptoscope.trading_universe),
                 stablecoins/fiat and leveraged tokens; require 24h quote volume >= min_quote_volume;
                 drop pairs that moved more than max_24h_move in 24h (pump/dump risk); TESTNET mode keeps
                 only pairs that exist on the Binance Spot testnet, and picks only those whose testnet price is
@@ -26,7 +26,7 @@ Workflow
                             CoinLore fallback; refreshed at most every 15 min); when fewer than half the scored coins have one, -log 24h quote volume
                             stands in for size and params.size_source says so.
                 W_MOM = W_SIZE = 0 until the Strategy Lab validates them: they are columns, not ranking.
-7. Pick      - up to `top_n` (default 10, the fleet's maximum), filled tier by tier:
+7. Pick      - up to `top_n` (default 10; the autopilot asks for `scanner_picks` coins), filled tier by tier:
    a. TREND      - passes every daily filter above (best, slower swing setups);
    b. SHORT_TERM - 1h uptrend: close > EMA20(1h) > EMA50(1h) and 40 <= RSI14(1h) <= 72;
    c. POTENTIAL  - best remaining coins able to move 0.5-1% within hours, ranked by
@@ -585,7 +585,7 @@ class Autopilot:
         from cryptoscope.desk import fleet_coins
         from cryptoscope.trading_universe import filter_symbols
         coins = fleet_coins.load()
-        self.scanner.top_n = max(coins["scanner_picks"], 1)
+        self.scanner.top_n, self.scanner.min_quote_volume = max(coins["scanner_picks"], 1), coins["min_volume"]
         scan = self.scanner.scan(self.mode, force=True)
         pinned, _ = filter_symbols(coins["pinned"])            # operator exclusions still apply
         try:                                                    # meme sleeve: most-traded meme coins (half size)

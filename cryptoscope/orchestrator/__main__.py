@@ -50,7 +50,7 @@ async def run_orchestrator(mode: str, symbols: list[str]):
     telegram_owner_chat_id = os.getenv("TELEGRAM_OWNER_CHAT_ID")
     env_mode = validate_startup(mode)
     if not symbols:
-        print("[ZILLERS] No tradable symbols: pass --symbols (BTC/ETH/SOL are excluded) or start from the dashboard scanner.",
+        print("[ZILLERS] No tradable symbols: pass --symbols or start from the dashboard scanner.",
               file=sys.stderr, flush=True)
         raise SystemExit(2)
 
@@ -97,7 +97,7 @@ async def run_orchestrator(mode: str, symbols: list[str]):
 def main():
     parser = argparse.ArgumentParser(description="ZILLERS Multi-Bot Autonomous Orchestrator")
     parser.add_argument("--mode", type=str, default=None, choices=["OBSERVE", "PAPER", "TESTNET"], help="Trading mode; must agree with environment")
-    parser.add_argument("--symbols", nargs="+", default=[], help="Trading symbols (BTC/ETH/SOL are excluded by default)")
+    parser.add_argument("--symbols", nargs="+", default=[], help="Trading symbols (ZILLERS_EXCLUDE_SYMBOLS keeps coins out)")
     args = parser.parse_args()
     from cryptoscope.trading_universe import filter_symbols
     args.symbols, dropped = filter_symbols(args.symbols)

@@ -413,6 +413,10 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                 self.price_gap_skips += 1
                 logger.warning("[%s] Skipping %s entry, no order sent: %s", self.name, symbol, gap)
                 return
+            small = await asyncio.to_thread(self.testnet_size_reason, intent, qty)
+            if small:
+                logger.warning("[%s] Skipping %s entry, no order sent: %s", self.name, symbol, small)
+                return
         if symbol in self.active_positions:
             # Backstop for RiskBot's one-position-per-coin gate: a second entry would overwrite the tracked
             # position, orphaning the earlier fills from their stop and target.

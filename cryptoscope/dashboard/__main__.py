@@ -187,8 +187,10 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
     desk_feed = DeskFeed(ollama_status=_ollama_status, llm_panel=llm_panel, ai_gate=ai_allowed, journal=ai_journal)
     symbol_directory = SymbolDirectory()
     fleet = FleetManager(ROOT)
+    from cryptoscope.desk import fleet_coins as coin_settings
     from cryptoscope.desk.scanner import fetch_market_caps
-    scanner = MarketScanner(market_caps=fetch_market_caps)   # CoinPaprika market caps for the size-rank column
+    scanner = MarketScanner(market_caps=fetch_market_caps,   # CoinPaprika market caps for the size-rank column
+                            min_quote_volume=coin_settings.load()["min_volume"])
     from cryptoscope.desk.cftc_positioning import CftcPositioning
     cftc_positioning = CftcPositioning()
 
@@ -2460,7 +2462,7 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 except (ValueError, TypeError) as err:
                     return self.json(400, {"error": str(err)})
 
-            # Scanner autopilot: scan all USDT pairs, trade the top 10 (BTC/ETH/SOL excluded), rescan every 4 h (admin + CSRF)
+            # Scanner autopilot: scan all USDT pairs, trade the best picks (desk/fleet_coins.py), rescan every 4 h (admin + CSRF)
             # START ALL: test every LLM / decision model / safety system, then launch the bots (admin + CSRF)
             # ---------------- Strategy discovery (admin + CSRF): run now, auto every 3 days on/off, remove a rule
             # ---------------- Strategy controllers (admin + CSRF): live per-strategy switch / budget / coins

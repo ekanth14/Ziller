@@ -25,7 +25,7 @@ Cross-cutting safety: persistent kill switch / halt latch (`GovernorState`), ris
 ### 2.1 Fleet pipeline (autotrading)
 
 ```
-Scanner/Autopilot (pick top-5 coins)
+Scanner/Autopilot (pick up to 100 coins)
         │
    DataBot  ── live candles via CandleStore (fresh, 1m price)
         │  MarketUpdate
@@ -184,7 +184,7 @@ Order-flow inputs are passed neutral on daily bars rather than invented.
 ### 5.1 Market scanner — `cryptoscope/desk/scanner.py`
 
 1. **Universe:** every TRADING Binance spot USDT pair (one 24h ticker call); testnet mode keeps only testnet-listed pairs.
-2. **Filters:** drop stablecoins/fiat and leveraged tokens (UP/DOWN/BULL/BEAR); 24h quote volume ≥ $10M; |24h move| ≤ 25%.
+2. **Filters:** drop stablecoins/fiat and leveraged tokens (UP/DOWN/BULL/BEAR); 24h quote volume ≥ `min_volume` in `fleet_coins.json` (default $10M, never below $1M); |24h move| ≤ 25%.
 3. **Shortlist:** 60 most liquid survivors get 90 daily candles.
 4. **Factors:**
    * `r7`, `r30` returns; `vol30` = annualised vol of daily log returns
@@ -433,7 +433,7 @@ On TESTNET the daily limit is a share of the fund restored from `risk_state.json
 
 An approved buy counts from the moment it is approved, not from its fill, so orders waiting to fill are part of the open positions, the daily entries, the correlation cap and the open risk (section 10.6).
 
-**No limit on the number of trades** (`RiskBot.lift_position_limit`). The operator can lift the position count, the daily entry count and the fund profile's count with `python -m cryptoscope.execution.paper_capital --position-limit off`. It is saved with the account, applies to PAPER and TESTNET at the next fleet start and never to LIVE. The count was the only thing that kept a TESTNET fleet inside its fund, because the exchange account behind it holds far more test money. So RiskBot now also refuses a buy (`FUND_SPENT`) when the fund's money is in use, and cuts the last one to what is left. That rule is always on. A strategy's own `max_positions` (Bots page, default 10) still applies.
+**No limit on the number of trades** (`RiskBot.lift_position_limit`). The operator can lift the position count, the daily entry count and the fund profile's count with `python -m cryptoscope.execution.paper_capital --position-limit off`. It is saved with the account, applies to PAPER and TESTNET at the next fleet start and never to LIVE. The count was the only thing that kept a TESTNET fleet inside its fund, because the exchange account behind it holds far more test money. So RiskBot now also refuses a buy (`FUND_SPENT`) when the fund's money is in use, and cuts the last one to what is left. That rule is always on. A strategy's own `max_positions` (Bots page, default 10, up to 100) still applies.
 
 ### 10.2 Protections — `execution/protections.py` (freqtrade-inspired)
 
@@ -499,6 +499,8 @@ Paper/software modes charge 0.1% per side and 0.05% slippage. Testnet mode place
 
 **Testnet price check** (`execution/lifecycle.py` `testnet_gap_reason`). Signals, stops and targets come from real prices, but testnet orders fill at testnet prices, which were up to 10% away on 2026-12-22. A buy is refused when the testnet last, bid or ask price differs from the signal's price by more than half the trade's stop distance, or when there is no usable price. DebateBot asks before the AI debate, RiskBot records the veto as `TESTNET_PRICE_GAP`, and ExecutionBot asks again right before the order; a refusal there sends nothing and does not halt. Without it, a fill below its own stop made Binance reject the stop order and halted the fleet. It limits which coins trade; it does not make testnet P&L a measure of the strategy.
 
+**Order size check** (`execution/lifecycle.py` `testnet_size_reason`). Binance trades whole steps of a coin and only above 5 USDT. One step of BTC is worth about 0.47 USDT, so a 5.10 USDT order rounds down to 4.66. That used to raise inside the entry, and any entry error halts TESTNET. Right before the order, ExecutionBot now rounds the size as the exchange would and skips the trade (`TOO_SMALL_TO_PROTECT` in the log) if it could not be bought, or if it would be under the minimum at its stop price, where the stop order would be refused. Nothing is sent and nothing halts. Every other entry error still halts for a review.
+
 **Leftover exit orders** (`execution/lifecycle.py` `settle_leftover_exits`). A stop or close order can keep the status `RECONCILE_REQUIRED` after its position is gone, for example when Binance rejected the stop and the position was then sold. Such a record used to halt every TESTNET start. At start, before the halt decision, the bot now asks the exchange for each one. It settles the record only if the order ended without selling anything, if exactly the amount it sold is already booked, or if the exchange says the order does not exist and it is at least 60 seconds old. An open position, an unresolved entry, an order still working or any unclear answer halts as before. The check only reads: it sends and cancels nothing, and it never clears a halt that is already set.
 
 **Testnet coin choice** (`desk/scanner.py` `MAX_TESTNET_GAP`, `Autopilot.recheck`). On TESTNET the scanner picks only coins whose testnet last price, bid and ask are all within 0.5% of the real price, which is half the widest scalp stop: beyond that the check above would refuse every scalp trade. The meme sleeve follows the same rule. Skipped coins stay in the ranking, so the falling-market filter still sees the whole market. On 2026-12-23 most testnet prices were 1.6-10% off until about 09:35 and then came back within minutes, so every 15 minutes the autopilot also compares prices again. It rescans early when fewer than half of the fleet's coins still fit, or when at least three skipped coins, and at least half as many as the fleet trades, fit again. It never starts a stopped fleet, and it changes coins only when no position is open. If the testnet gives no prices, the coins are kept and the entry check decides.
@@ -508,6 +510,8 @@ Paper/software modes charge 0.1% per side and 0.05% slippage. Testnet mode place
 ---
 
 ## 11. Debate layer — `cryptoscope/agents/consensus.py`, `bots/debate_bot.py`
+
+**Many coins and one debate** (`bots/data_bot.py`). The event bus waits until every bot is done with a price update, and an AI debate is part of that. On 2026-12-23 one debate held up the price checks, and so the exits, of all other coins for up to 29 s. DataBot now reads 8 coins at a time and gives each update to the bots in turn, but goes on after `SLOW_S` (1 s) if they are still busy. The busy coin gets its next update once they are done with it, so one coin never has two updates in progress. The model still handles one debate at a time. While it is busy the strategy bot proposes no new trade (`OrchestratorEngine.entry_block`): the idea would only be refused as `DEBATE_BUSY`, and it comes back at the next price check if the signal still holds.
 
 A single Ollama call returns JSON with `bull_thesis`, `bear_thesis`, `risk_verdict` (APPROVE/VETO), `conviction` (integer 1–10), `consensus_action`, `reason`.
 
@@ -784,7 +788,7 @@ The model has two states and is fitted on past bars only.
 | Close position | Sold at market now (PAPER fill model, or a confirmed TESTNET close). Allowed even while halted. |
 | Edit stop / target | PAPER only, since TESTNET stops are exchange orders. Requires stop < current price < target. |
 | Pause / resume bot entries | `StrategyBot.pause()`: no new bot positions. Open positions keep their stop, target and time limit. |
-| Coins | `work/runtime/fleet_coins.json`: pinned coins (always traded, operator exclusions still apply) plus N scanner picks, up to `ZILLERS_MAX_FLEET_SYMBOLS` (25). New coins join the running fleet live (`ADD_SYMBOLS`). The autopilot merges them on every rotation. |
+| Coins | `work/runtime/fleet_coins.json`: pinned coins (always traded, operator exclusions still apply) plus N scanner picks (0-100), up to `ZILLERS_MAX_FLEET_SYMBOLS` (100), and the scanner's minimum 24 h volume. Change the last two with `python -m cryptoscope.desk.fleet_coins --picks 100 --min-volume 1000000`; the autopilot uses them at its next scan. Paper test mode gives each coin 1/N of the account, so more coins mean smaller paper trades. New coins join the running fleet live (`ADD_SYMBOLS`). The autopilot merges them on every rotation. |
 
 The fleet reports its live coins and pause state through `work/runtime/fleet_control.json`, which the dashboard reads only when the pid matches.
 

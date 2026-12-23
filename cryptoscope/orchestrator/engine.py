@@ -48,7 +48,7 @@ class OrchestratorEngine:
         self.supervisor = SupervisorBot(self.bus)
 
         # Micro-bots
-        # Live Binance candles every 15 s (closed 15m bars for signals, ticker price for stops)
+        # Live Binance candles every 15 s (closed 15m bars for signals, the last closed minute's price for exits)
         self.data_bot = DataBot(self.bus, symbols=self.symbols, poll_interval=15.0, live=True)
         self.analyst_bot = AnalystBot(self.bus)
         self.quant_bot = QuantBot(self.bus)
@@ -243,6 +243,8 @@ class OrchestratorEngine:
             return "exit only (dropped from the coin list while held)"
         if symbol in self.execution_bot.active_positions:
             return "already held (one position per coin)"
+        if self.debate_bot.is_busy:              # it would be refused as DEBATE_BUSY; the next price check proposes it again
+            return "the AI is debating another coin"
         return None
 
     async def stop(self) -> None:

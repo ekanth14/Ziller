@@ -73,8 +73,8 @@ class Controllers:
                 clean[k] = v
             elif k == "max_positions":
                 v = int(v)
-                if not 0 <= v <= 50:
-                    raise ValueError("max_positions must be 0-50")
+                if not 0 <= v <= 100:                  # as many as the fleet has coins (desk/fleet_coins.py)
+                    raise ValueError("max_positions must be 0-100")
                 clean[k] = v
             elif k == "size_mult":
                 v = float(v)

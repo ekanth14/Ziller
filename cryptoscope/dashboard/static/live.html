@@ -245,11 +245,11 @@
 
 <dialog id="dlg-coins"><form method="dialog" id="f-coins">
   <h3>Coins the bot trades</h3>
-  <p class="note">Pinned coins are always traded; the scanner adds its best picks on top (max <span id="co-max">25</span> coins). New coins join the running fleet immediately.</p>
+  <p class="note">Pinned coins are always traded; the scanner adds its best picks on top (max <span id="co-max">100</span> coins). New coins join the running fleet immediately.</p>
   <div id="co-pinned" class="chips-w"></div>
   <div class="ctl-grid">
     <label>Add coin <input id="co-add" list="co-syms" placeholder="e.g. LINKUSDT" autocomplete="off"><datalist id="co-syms"></datalist></label>
-    <label>Scanner picks <input id="co-picks" type="number" min="0" max="20" step="1" value="10"></label>
+    <label>Scanner picks <input id="co-picks" type="number" min="0" max="100" step="1" value="10"></label>
   </div>
   <p class="note" id="co-now"></p>
   <label>Admin password <input type="password" id="co-pass" autocomplete="current-password" required></label>

@@ -59,6 +59,11 @@ class DebateBot(BaseBot):
         self.subscribe(RiskPreApproved)
         self.subscribe(TradeIntent)
 
+    @property
+    def is_busy(self) -> bool:
+        """True while the debate model is working on a trade idea."""
+        return self._busy.locked()
+
     async def on_event(self, event: BaseEvent) -> None:
         if isinstance(event, RiskPreApproved):
             await self._deliberate_pre_approved(event)

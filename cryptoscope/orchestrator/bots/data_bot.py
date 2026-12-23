@@ -19,6 +19,9 @@ class DataBot(BaseBot):
     Supports live polling from CandleStore / exchange feeds and manual candle replay for testing.
     """
 
+    READERS = 8         # coins read at the same time
+    SLOW_S = 1.0        # seconds the bots may work on one coin's update before the round goes on without them
+
     def __init__(
         self,
         bus: EventBus,
@@ -41,51 +44,85 @@ class DataBot(BaseBot):
         self.latest_updates: Dict[str, MarketUpdate] = {}
         # Held coins outside the coin list: watched only so their exits fire (engine.watch_held_positions).
         self.exit_only: Set[str] = set()
+        # symbol -> its last update, while the bots are still working on it (an AI debate takes 8-30 s)
+        self._working: Dict[str, asyncio.Task] = {}
 
     async def on_event(self, event: BaseEvent) -> None:
         """DataBot produces market updates; no inbound trade events to consume."""
         pass
 
     async def run(self) -> None:
-        """Periodic polling loop fetching real candles from SQLite store."""
+        """Check every coin once per `poll_interval` seconds."""
         while self._running:
+            began = time.monotonic()
             self._last_heartbeat = time.time()
-            for sym in self.symbols:
+            await self._round()
+            await asyncio.sleep(max(min(1.0, self.poll_interval), self.poll_interval - (time.monotonic() - began)))
+
+    async def stop(self) -> None:
+        await super().stop()
+        for task in list(self._working.values()):
+            task.cancel()
+
+    async def _round(self) -> None:
+        """One price check of every coin: read READERS coins at a time, hand them to the bots one by one."""
+        readers = asyncio.Semaphore(self.READERS)
+
+        async def read(sym: str):
+            async with readers:
                 try:
-                    live_price = None
-                    if self.live:
-                        candles, live_price = await asyncio.to_thread(self._fetch_live, sym)
-                    else:
-                        candles = self.candle_store.load_candles(sym, "15m", limit=50)
-                        if not candles:
-                            candles = self.candle_store.load_candles(sym, "5m", limit=50)
-
-                    if candles:
-                        latest = candles[-1]
-                        price = float(live_price if live_price else latest["close"])
-                        high = float(latest["high"])
-                        low = float(latest["low"])
-                        vol = float(latest.get("volume", 0.0))
-                        spread = 0.0002  # ~2 bps typical
-
-                        mu = MarketUpdate(
-                            symbol=sym,
-                            price=price,
-                            bid=round(price * (1.0 - spread / 2), 4),
-                            ask=round(price * (1.0 + spread / 2), 4),
-                            high_24h=high,
-                            low_24h=low,
-                            volume_24h=vol,
-                            spread_pct=spread * 100,
-                            candles=candles,
-                            source="binance_live" if self.live else "candle_store"
-                        )
-                        self.latest_updates[sym] = mu
-                        await self.emit(mu)
+                    return sym, await asyncio.to_thread(self._read, sym)
                 except Exception as exc:
                     logger.warning("[%s] Failed to fetch data for %s: %s", self.name, sym, exc)
+                    return sym, None
 
-            await asyncio.sleep(self.poll_interval)
+        reads = [asyncio.create_task(read(sym)) for sym in list(self.symbols) if sym not in self._working]
+        try:
+            for ready in asyncio.as_completed(reads):
+                sym, update = await ready
+                if update is not None:
+                    self.latest_updates[sym] = update
+                    await self._hand_over(sym, update)
+        finally:
+            for task in reads:
+                task.cancel()
+
+    async def _hand_over(self, sym: str, update: MarketUpdate) -> None:
+        """Give the update to the bots, but do not let one coin's AI debate hold up the exits of the others: after
+        SLOW_S the round goes on, and this coin gets its next update once the bots are done with this one."""
+        task = asyncio.create_task(self.emit(update))
+        try:
+            done, _ = await asyncio.wait({task}, timeout=self.SLOW_S)
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+        if not done:
+            self._working[sym] = task
+            task.add_done_callback(lambda _: self._working.pop(sym, None))
+
+    def _read(self, sym: str) -> Optional[MarketUpdate]:
+        live_price = None
+        if self.live:
+            candles, live_price = self._fetch_live(sym)
+        else:
+            candles = self.candle_store.load_candles(sym, "15m", limit=50) or self.candle_store.load_candles(sym, "5m", limit=50)
+        if not candles:
+            return None
+        latest = candles[-1]
+        price = float(live_price if live_price else latest["close"])
+        spread = 0.0002  # ~2 bps typical
+        return MarketUpdate(
+            symbol=sym,
+            price=price,
+            bid=round(price * (1.0 - spread / 2), 4),
+            ask=round(price * (1.0 + spread / 2), 4),
+            high_24h=float(latest["high"]),
+            low_24h=float(latest["low"]),
+            volume_24h=float(latest.get("volume", 0.0)),
+            spread_pct=spread * 100,
+            candles=candles,
+            source="binance_live" if self.live else "candle_store"
+        )
 
     def _fetch_live(self, sym: str):
         """Closed klines for signals plus the latest 1-minute close as the live price.
@@ -127,5 +164,6 @@ class DataBot(BaseBot):
         return {
             "symbols": self.symbols,
             "exit_only": sorted(self.exit_only),
+            "working_on": sorted(self._working),
             "latest_prices": {s: u.price for s, u in self.latest_updates.items()}
         }

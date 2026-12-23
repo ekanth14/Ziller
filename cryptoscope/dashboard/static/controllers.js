@@ -38,7 +38,7 @@ async function load() {
       `<td><input type="checkbox" data-k="enabled" ${c.enabled ? 'checked' : ''} ${admin ? '' : 'disabled'}>${offNote(c)}</td>` +
       `<td><input type="checkbox" data-k="pinned" ${c.pinned ? 'checked' : ''} ${admin ? '' : 'disabled'}></td>` +
       `<td><input type="number" data-k="budget_pct" min="0" max="100" step="5" value="${Math.round(c.budget_pct * 100)}" style="width:70px" ${admin ? '' : 'disabled'}></td>` +
-      `<td><input type="number" data-k="max_positions" min="0" max="50" value="${c.max_positions}" style="width:60px" ${admin ? '' : 'disabled'}></td>` +
+      `<td><input type="number" data-k="max_positions" min="0" max="100" value="${c.max_positions}" style="width:60px" ${admin ? '' : 'disabled'}></td>` +
       `<td><input data-k="symbols" value="${esc((c.symbols || []).join(','))}" placeholder="BTCUSDT,ETHUSDT" style="width:180px" ${admin ? '' : 'disabled'}></td>` +
       `<td>${admin ? '<button class="btn" data-save>SAVE</button>' : ''}</td></tr>`).join('') + '</tbody>'
     : '<tr><td class="empty">No strategy has sent a trade idea yet.</td></tr>';
