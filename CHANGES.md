@@ -4,12 +4,18 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 123 · Fix 50 · Modification 15 · Deletion 23 · Docs 63 · Security 2 · Test 3
+Totals: Upgrade 124 · Fix 50 · Modification 15 · Deletion 23 · Docs 64 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **12:25 IST** · **Upgrade** · feat(risk): let the operator lift the trade limit, and trade more meme coins (`8376c05`, Ekanth B S)
+  - Files: +1 added · ~11 modified · −0 deleted
+  - Added: `tests/test_no_position_limit.py`
+  - Details: paper_capital --position-limit off lifts the open-position count, the daily entry count and the fund profile's count. PAPER and TESTNET only, never LIVE; off by default. RiskBot now refuses a buy once the fund's own money is in use (FUND_SPENT) and cuts the last buy to what is left. The position count was the only thing that kept a TESTNET fleet inside its fund. This rule is always on. meme_coins --picks / --min-volume choose how many meme coins may join and how liquid they must be. A coin with a wrong testnet price gives its place to the next one, and a changed setting works at once instead o
+- **10:43 IST** · **Docs** · docs: update CHANGES.md (`39a0c22`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **10:43 IST** · **Fix** · fix(desktop-app): catch an outdated ZILLERS.exe and rebuild it while the app is open (`ca9dc89`, Ekanth B S)
   - Files: +0 added · ~2 modified · −0 deleted
   - Details: The app opened without its dashboard because dist/ZILLERS.exe had been built before the fix for detached PowerShell. A test now fails when the exe is older than its source, and build.ps1 leaves a copy of that source next to the exe for the test to compare. build.ps1 now builds into work/app-build and swaps the exe in by renaming the old one to ZILLERS.previous.exe, so an open window no longer blocks the build.
