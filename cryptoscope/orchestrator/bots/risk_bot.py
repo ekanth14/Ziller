@@ -181,6 +181,9 @@ class RiskBot(BaseBot):
                 self.daily_realized_pnl = float(data.get("daily_realized_pnl", 0.0))
                 self.daily_entries = int(data.get("daily_entries", 0))
                 self.daily_loss_circuit_breaker = bool(data.get("daily_loss_circuit_breaker", False))
+            # The daily limit is a share of the fund that is really traded, as it was when the day began. initial_nav
+            # is the PAPER account's size: 3 % of its 10,000 USDT is a limit that a $65 TESTNET fund can never reach.
+            self.initial_nav = min(self.initial_nav, self.current_nav - self.daily_realized_pnl)
         except (OSError, ValueError, KeyError, TypeError):
             # Unreadable risk state must fail closed rather than silently reset the breakers.
             logger.error("[%s] Risk state unreadable; latching drawdown breaker", self.name)

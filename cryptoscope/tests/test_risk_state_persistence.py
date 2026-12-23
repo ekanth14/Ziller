@@ -1,6 +1,8 @@
 """RiskBot breaker state must survive restarts and roll over at the UTC day boundary."""
 import json
 
+import pytest
+
 from cryptoscope.orchestrator.bots.risk_bot import RiskBot
 from cryptoscope.orchestrator.event_bus import EventBus
 from cryptoscope.orchestrator.events import PositionClosed
@@ -64,3 +66,45 @@ def test_no_state_path_keeps_previous_in_memory_behaviour(tmp_path):
     bot._handle_position_closed(PositionClosed(symbol="BTCUSDT", pnl_usd=-400.0))
     assert bot.daily_loss_circuit_breaker
     assert not (tmp_path / "risk_state.json").exists()
+
+
+# 23 Dec 2026: the TESTNET fund was $65, but its daily limit was 3 % of the 10,000 USDT paper account: $300, never reached.
+def _saved(path, nav, pnl=0.0, day=None):
+    path.write_text(json.dumps({"day": day or RiskBot._utc_day(), "daily_realized_pnl": pnl, "daily_entries": 0,
+                                "current_nav": nav, "peak_nav": max(nav, nav - pnl)}), encoding="utf-8")
+
+
+def _limit(bot):
+    return bot.get_health_details()["max_daily_loss_usd"]
+
+
+def test_daily_limit_is_a_share_of_the_restored_fund(tmp_path):
+    path = tmp_path / "risk_state.json"
+    _saved(path, 65.0)
+    bot = _bot(path)
+    assert _limit(bot) == pytest.approx(1.95)
+    bot._handle_position_closed(PositionClosed(symbol="ADAUSDT", pnl_usd=-1.0))
+    assert not bot.daily_loss_circuit_breaker
+    bot._handle_position_closed(PositionClosed(symbol="XRPUSDT", pnl_usd=-1.0))
+    assert bot.daily_loss_circuit_breaker and "$1.95" in bot._daily_loss_reason()
+
+
+def test_a_restart_during_the_day_keeps_that_days_limit(tmp_path):
+    """The limit is a share of what the fund was worth when the day began, so a restart after a loss does not move it."""
+    path = tmp_path / "risk_state.json"
+    _saved(path, 64.0, pnl=-1.0)
+    assert _limit(_bot(path)) == pytest.approx(1.95)
+    _saved(path, 64.0, pnl=-1.0, day="2000-01-01")                  # yesterday's loss: today began at 64
+    assert _limit(_bot(path)) == pytest.approx(1.92)
+
+
+def test_a_loss_beyond_the_limit_before_the_restart_blocks_at_once(tmp_path):
+    path = tmp_path / "risk_state.json"
+    _saved(path, 63.0, pnl=-2.0)                                    # saved while the limit was still $300, so no breaker
+    assert _bot(path)._daily_loss_reason().startswith("DAILY_LOSS_LIMIT")
+
+
+def test_the_restored_fund_never_raises_the_limit(tmp_path):
+    path = tmp_path / "risk_state.json"
+    _saved(path, 20000.0)
+    assert _limit(_bot(path)) == pytest.approx(300.0)

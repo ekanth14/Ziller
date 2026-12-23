@@ -416,7 +416,7 @@ Rattle programs are not used. Its compiler builds only on Linux with 32 GB of me
 | # | Check | Default |
 |---|---|---|
 | 1 | Debate verdict must be approved | conviction ≥ 6 |
-| 2 | Daily loss limit (circuit breaker) | 3% of NAV |
+| 2 | Daily loss limit (circuit breaker) | 3% of the NAV at the start of the day |
 | 3 | Portfolio max drawdown | 10% |
 | 4 | Max open positions | 3, and 12 new ones a day; the operator can lift both (below) |
 | 4b | The fund's own money (`FUND_SPENT`) | positions + waiting orders + this order ≤ NAV |
@@ -428,6 +428,8 @@ Rattle programs are not used. Its compiler builds only on Linux with 32 GB of me
 | — | Sizing | fixed-fractional 0.5% risk; half-Kelly only after ≥ 300 closed trades (gated) |
 
 Breaker state persists across restarts (daily figures only within the same UTC day).
+
+On TESTNET the daily limit is a share of the fund restored from `risk_state.json`, worked out at fleet start. Until 2026-12-23 it was a share of the paper account's size instead: $300 for a $65 fund, so it could never trip. The fix can only lower the limit.
 
 An approved buy counts from the moment it is approved, not from its fill, so orders waiting to fill are part of the open positions, the daily entries, the correlation cap and the open risk (section 10.6).
 

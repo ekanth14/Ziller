@@ -354,7 +354,7 @@ There are also **Live** (open trades and the bots' work), **Bots** (grid and DCA
 | Money in use | open trades and waiting orders together never cost more than the account is worth |
 | Risk per trade | 0.5% of the account |
 | Loss if every open stop is hit at once | 2% of the account |
-| Daily loss limit | 3%, then no new trades until the next day (UTC) |
+| Daily loss limit | 3% of the account, then no new trades until the next day (UTC) |
 | Drawdown limit | 10%, then no new trades |
 | Correlation with open positions | at most 0.85. Known only for BTC, ETH and SOL, so it does not cover other coins |
 | Coins the scanner may pick | at least $10 million traded in 24 hours, a spread of at most 0.15%, and $5,000 of orders near the price |
