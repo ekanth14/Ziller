@@ -4,12 +4,22 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 125 · Fix 52 · Modification 15 · Deletion 23 · Docs 67 · Security 2 · Test 3
+Totals: Upgrade 127 · Fix 52 · Modification 15 · Deletion 23 · Docs 68 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-23 (Wednesday)
 
+- **21:37 IST** · **Upgrade** · feat(terminal): add ZILLERS Terminal, a separate practice trading app (`33d3db6`, Ekanth B S)
+  - Files: +18 added · ~1 modified · −0 deleted
+  - Added: `docs/images/screen-terminal.webp`, `docs/superpowers/specs/2026-12-23-zillers-terminal-app-design.md`, `terminal_app/__init__.py`, `terminal_app/build.ps1`, `terminal_app/engine/__init__.py`, `terminal_app/engine/__main__.py`, `terminal_app/engine/account.py`, `terminal_app/engine/market.py` … and 10 more
+  - Details: A keyboard-driven Windows app with four panels for practising by hand with practice money at live Binance prices. It shares no code, records or settings with ZILLERS, uses no local web server and no API keys. The part that goes online and keeps the account runs in a Windows AppContainer sandbox. Install it with terminal_app/build.ps1.
+- **21:37 IST** · **Upgrade** · feat(fleet): trade up to 100 coins, including BTC, ETH and SOL (`768d84e`, Ekanth B S)
+  - Files: +2 added · ~20 modified · −0 deleted
+  - Added: `tests/test_many_coins.py`, `tests/test_testnet_small_orders.py`
+  - Details: The operator asked for as many coins as can pay their costs. The fleet takes up to 100 coins (was 25). The scanner's pick count and its minimum 24 h volume (1 M USDT or more, default 10 M) are saved settings: python -m cryptoscope.desk.fleet_coins --picks 100 --min-volume 1000000 One strategy may hold up to 100 positions (was 50; the default stays 10). No coin is excluded by default. ZILLERS_EXCLUDE_SYMBOLS still keeps coins out. DataBot reads 8 coins at a time and no longer waits for an AI debate on one coin before it checks the prices and exits of the others (up to 29 s before). No new idea 
+- **20:30 IST** · **Docs** · docs: update CHANGES.md (`21ca163`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **20:30 IST** · **Fix** · fix(risk): count only real stop-losses, and journal sales booked at start (`d728326`, Ekanth B S)
   - Files: +0 added · ~5 modified · −0 deleted
   - Details: The "3 stop-losses in 6 h" pause looked for STOP in the exit reason, so a coin sold because it was held too long (TIME_STOP) counted as well. On 23 Dec one stop-loss and two timed exits paused all buying for two hours. A bot ignores events until it runs, and the journal and the notifier started after the execution bot. A stop that filled while the fleet was off was booked before they listened, so it reached neither the journal nor Telegram. They start first now.
