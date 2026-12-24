@@ -2,6 +2,7 @@
 purpose sells every open trade at the current price first, books the real result, and only then ends the program."""
 import asyncio
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import time
 from contextlib import closing
 from types import SimpleNamespace
 
+import psutil
 import pytest
 
 from cryptoscope.desk import sell_out
@@ -325,7 +327,7 @@ def test_an_order_to_sell_nobody_took_never_reaches_the_next_fleet(fleet, monkey
 
 
 def test_a_long_sale_is_waited_for_while_it_moves_on(fleet, monkeypatch):
-    monkeypatch.setattr(sell_out, "QUIET_S", 0.4)
+    monkeypatch.setattr(sell_out, "QUIET_S", 2.0)
 
     def work():
         while not (todo := fleet.queue.pending()):
@@ -333,7 +335,7 @@ def test_a_long_sale_is_waited_for_while_it_moves_on(fleet, monkeypatch):
         cid = todo[0]["id"]
         fleet.queue.claim(cid)
         for n in range(6):
-            time.sleep(0.2)
+            time.sleep(0.5)
             fleet.queue.progress(cid, f"{6 - n} left")
         fleet.queue.mark(cid, "DONE", "Sold 6 trades")
     threading.Thread(target=work, daemon=True).start()
@@ -394,6 +396,16 @@ def test_stop_zillers_does_not_wait_for_a_fleet_that_has_just_ended(tmp_path):
     queue, began = fleet_files(tmp_path, gone.pid), time.monotonic()
     assert sell_out.main(["--root", str(tmp_path)]) == 0
     assert time.monotonic() - began < 5 and queue.recent() == []
+
+
+def test_a_fleet_that_has_ended_but_is_not_yet_collected_counts_as_ended(tmp_path, monkeypatch):
+    """On Linux an ended program keeps its number until its parent collects it, and Stop ZILLERS waited 90 s for it."""
+    ended = SimpleNamespace(status=lambda: psutil.STATUS_ZOMBIE)
+    monkeypatch.setattr(sell_out.psutil, "Process", lambda pid: ended)
+    monkeypatch.setattr(sell_out, "QUIET_S", 3.0)
+    queue, began = fleet_files(tmp_path, os.getpid()), time.monotonic()
+    assert sell_out.main(["--root", str(tmp_path)]) == 0
+    assert time.monotonic() - began < 2 and queue.recent() == []
 
 
 def test_stop_zillers_notices_a_fleet_that_ends_during_the_sale(tmp_path):

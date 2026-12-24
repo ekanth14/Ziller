@@ -39,6 +39,16 @@ def sell_out(queue: CommandQueue, alive: Callable[[], bool], actor: str) -> Dict
     return {"ok": False, "message": message}
 
 
+def running(pid: int) -> bool:
+    """False for a program that has ended, also while Linux still lists it until its parent collects it."""
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.Error:                                # there, but not ours to look at
+        return True
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Let the running fleet sell everything it holds")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
@@ -48,9 +58,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         pid = int(json.loads((runtime / "fleet_control.json").read_text(encoding="utf-8"))["pid"])
     except (OSError, ValueError, KeyError, TypeError):
         return 0
-    if age > FRESH_S or not psutil.pid_exists(pid):     # no fleet is running, so there is nobody to ask
+    if age > FRESH_S or not running(pid):               # no fleet is running, so there is nobody to ask
         return 0
-    out = sell_out(CommandQueue(runtime / "fleet_commands.db"), lambda: psutil.pid_exists(pid), "Stop ZILLERS")
+    out = sell_out(CommandQueue(runtime / "fleet_commands.db"), lambda: running(pid), "Stop ZILLERS")
     print(out["message"])
     return 0 if out["ok"] else 1
 
