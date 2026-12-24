@@ -4,12 +4,17 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 128 · Fix 53 · Modification 15 · Deletion 23 · Docs 70 · Security 2 · Test 3
+Totals: Upgrade 128 · Fix 53 · Modification 16 · Deletion 23 · Docs 71 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-24 (Thursday)
 
+- **12:28 IST** · **Modification** · chore(release): ZILLERS 1.2.0 with the phone app (`fd120ca`, Ekanth B S)
+  - Files: +0 added · ~7 modified · −0 deleted
+  - Details: Version 1.2.0 in the npm package and the MCP server, with release notes and a README section for what changed since 1.1.0. The phone link now also finds ZILLERS.exe at the top of the folder, where the Windows download has it. Before, the phone could not open ZILLERS from a downloaded copy.
+- **12:11 IST** · **Docs** · docs: update CHANGES.md (`4171428`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **12:11 IST** · **Upgrade** · feat: phone app, faster selling, and sell everything on stop (`2242439`, Ekanth B S)
   - Files: +63 added · ~32 modified · −0 deleted
   - Added: `cryptoscope/auth/phone.py`, `cryptoscope/dashboard/static/phone-pair.js`, `cryptoscope/dashboard/static/phone-signin.js`, `cryptoscope/desk/phone_books.py`, `cryptoscope/desk/phone_control.py`, `cryptoscope/desk/sell_out.py`, `cryptoscope/desk/speed.py`, `cryptoscope/market_data/live_prices.py` … and 55 more
