@@ -27,7 +27,8 @@ Cross-cutting safety: persistent kill switch / halt latch (`GovernorState`), ris
 ```
 Scanner/Autopilot (pick up to 100 coins)
         │
-   DataBot  ── live candles via CandleStore (fresh, 1m price)
+   DataBot  ── closed candles via CandleStore, current prices of all coins
+        │      from one request (every 15 s; open trades every 3 s)
         │  MarketUpdate
    ┌────┼──────────────┬──────────────────┬───────────────────┐
 AnalystBot       QuantBot        VolatilityBreakoutBot     StatArbBot
@@ -41,7 +42,8 @@ AnalystBot       QuantBot        VolatilityBreakoutBot     StatArbBot
         │  DebateResult (conviction 1–10)
    RiskBot      ── 9 deterministic limits + protections + sizing
         │  RiskDecision (APPROVED / VETOED + approved USD)
-   ExecutionBot ── paper / Binance Testnet, exchange-side protective stop
+   ExecutionBot ── last price check, then paper / Binance Testnet,
+        │           exchange-side protective stop
         │  Fill / PositionClosed
    JournalBot (SQLite) ── NotifierBot (Telegram)      SupervisorBot (watchdog)
 ```
@@ -228,6 +230,7 @@ horizon = 48 bars
 
 * Spot-only: SELL signals are dropped (exits come from stop/target).
 * Per-symbol cooldown 5 s; identical (direction, price) proposals suppressed for 15 minutes.
+* In the fleet, a strategy proposes the same coin and direction again after 120 s at the earliest (`OrchestratorEngine.SAME_IDEA_S`). With current prices the price differs every round, and one rising coin would otherwise keep the AI busy.
 
 ### 6.3 Autotrader strategy library — `cryptoscope/autotrader/strategies/`
 
@@ -461,8 +464,9 @@ Evaluated fail-closed in order: emergency halt, stale feed (> 5 s), cross-feed d
 ### 10.5 Kill switch and halt
 
 * `HALT` cancels working orders and keeps protective stops; `HALT_FLATTEN` also closes positions. Both need admin re-auth to resume.
+* **Selling at a stop** (`desk/sell_out.py`, `ExecutionBot.sell_everything`). On Windows the stop signal ends the fleet program at once, so an owner's stop first sends it the command `SELL_ALL`. The fleet then pauses new ideas, refuses every further buy, also one that is waiting for a price, and sells each held coin through the same function as a stop or target. PAPER trades sell at the live price minus slippage and fees, TESTNET trades by cancelling the stop and selling at the market. This also works during a halt. A coin that was not sold is tried three times, then its exchange stop is put back. The dashboard waits as long as the fleet reports progress, at most 90 s without any, and withdraws a command nobody took. The exit reason is `SOLD_AT_END`: it contains no `STOP`, because three stop-losses would pause the next start. A rotation to other coins, a plain `HALT` and a mode switch do not sell.
 * The desk kill switch stops the autopilot, the fleet, the LLM panel (and unloads Ollama models).
-* The execution layer reconciles with the exchange at start-up and periodically; mismatches halt.
+* The execution layer reconciles with the exchange at start-up and every minute; mismatches halt, and the log names the coin.
 
 ### 10.6 Shadow risk gate (OCaml) — `ocaml/risk_gate`, `execution/shadow_gate.py`
 
@@ -501,6 +505,16 @@ Paper/software modes charge 0.1% per side and 0.05% slippage. Testnet mode place
 
 **Order size check** (`execution/lifecycle.py` `testnet_size_reason`). Binance trades whole steps of a coin and only above 5 USDT. One step of BTC is worth about 0.47 USDT, so a 5.10 USDT order rounds down to 4.66. That used to raise inside the entry, and any entry error halts TESTNET. Right before the order, ExecutionBot now rounds the size as the exchange would and skips the trade (`TOO_SMALL_TO_PROTECT` in the log) if it could not be bought, or if it would be under the minimum at its stop price, where the stop order would be refused. Nothing is sent and nothing halts. Every other entry error still halts for a review.
 
+**Current prices** (`market_data/live_prices.py`). One public request, `/api/v3/ticker/price` with the list of coins, brings all current prices: 0.14 s for 66 coins, 4 of the 6,000 request points a minute. DataBot asks once per 15 s round, and again if loading candles took longer than 3 s. Signals still come from closed candles only. A coin without a current price falls back to its last closed minute. One coin Binance does not know makes it refuse the whole list; then all pairs are fetched once, and the unknown coin is left out for 10 minutes. After HTTP 418 or 429 it stays quiet for as long as Binance asks. Until 2026-12-23 the price came from candles that were loaded about every 123 s.
+
+**Exit check** (`OrchestratorEngine.check_exits`). Every 3 s ExecutionBot, and only that bot, gets the current price of every held coin and applies the same stop, target and time-limit rules as before. It waits neither for the 15 s round nor for a debate. The function that sells does not wait for anything before it releases the coin, so two checks cannot sell it twice.
+
+**One order at a time per coin** (`execution/lifecycle.py` `coin_lock`). Buys and sales run on the event loop, the exchange check of every minute in a thread of its own. On 2026-12-23 at 23:15:16 the check reached ARB 0.4 s after its sale at the target, found neither a stop order nor coins, took that for a mismatch and halted the fleet. Whoever buys, sells, checks or repairs a coin now holds that coin's lock, from the first request until the books are right. Whoever comes second waits, then looks again whether there is anything left to do. This also prevents three neighbours of that halt: a buy checked before its stop was in place, a second stop order for a coin that was just being sold, and a stop filled at the exchange being booked twice. Other coins do not wait. `tests/test_one_order_at_a_time.py` replays each of these moments. A real mismatch halts as before.
+
+**Last price check** (`ExecutionBot.price_moved_reason`). The debate takes about 14 s. Right before a PAPER or TESTNET buy, the current price is compared with the price of the idea. The buy is skipped (`PRICE_MOVED` in the log) if the price has moved more than 30% of the stop distance, up or down, or if there is no current price (`NO_CURRENT_PRICE`). It cannot change a size or create a trade.
+
+**What the faster checks change** (measured 2026-12-24). Before, 39 stop-loss sales came a median 198 s after the price had reached the stop, including times when ZILLERS was off. A replay of 137 past buys on 1-second prices, before fees: the worst loss shrinks from 2.02% to 1.32%, and losses above 1.25% fall from 25 to 3. The average per trade stays the same within the error of the measurement (−0.40% before, −0.41% after), and fewer trades end in profit (28% instead of 33%), because a price that touches the stop and comes back is now sold. Selling faster limits the large losses; it does not make the strategy profitable.
+
 **Leftover exit orders** (`execution/lifecycle.py` `settle_leftover_exits`). A stop or close order can keep the status `RECONCILE_REQUIRED` after its position is gone, for example when Binance rejected the stop and the position was then sold. Such a record used to halt every TESTNET start. At start, before the halt decision, the bot now asks the exchange for each one. It settles the record only if the order ended without selling anything, if exactly the amount it sold is already booked, or if the exchange says the order does not exist and it is at least 60 seconds old. An open position, an unresolved entry, an order still working or any unclear answer halts as before. The check only reads: it sends and cancels nothing, and it never clears a halt that is already set.
 
 **Testnet coin choice** (`desk/scanner.py` `MAX_TESTNET_GAP`, `Autopilot.recheck`). On TESTNET the scanner picks only coins whose testnet last price, bid and ask are all within 0.5% of the real price, which is half the widest scalp stop: beyond that the check above would refuse every scalp trade. The meme sleeve follows the same rule. Skipped coins stay in the ranking, so the falling-market filter still sees the whole market. On 2026-12-23 most testnet prices were 1.6-10% off until about 09:35 and then came back within minutes, so every 15 minutes the autopilot also compares prices again. It rescans early when fewer than half of the fleet's coins still fit, or when at least three skipped coins, and at least half as many as the fleet trades, fit again. It never starts a stopped fleet, and it changes coins only when no position is open. If the testnet gives no prices, the coins are kept and the entry check decides.
@@ -530,6 +544,7 @@ Anything else — timeout (default 35 s, desk fleet uses 90 s), HTTP error, inva
 * **NotifierBot / Telegram:** one message per trade, close, halt and fleet start/stop, with IST timestamps and INR values.
 * **SupervisorBot:** heartbeats and crash recovery with exponential backoff (max 5 restarts).
 * **System monitor page:** CPU, memory, disk, latency/ping and data-delay metrics.
+* **Speed panel** (`desk/speed.py`, `/api/system/speed`, System page): age of the current prices, time since the last exit check, and from the journal how long the AI and the orders took.
 * **Display options:** IST/UTC and INR/USD toggles.
 
 ---
@@ -897,3 +912,44 @@ In the style of Portfolio Visualizer and testfol.io, adapted to crypto. It is re
 * **Keyed market-data APIs** (Alpha Vantage, Finnhub, Polygon, Twelve Data and others): Binance already supplies better crypto data without a key, and keys would have to live in `.env`.
 * **OpenBB:** a whole terminal, out of scope.
 * **Ken French and AQR factor files:** equity factors. The crypto analogues are the Scanner's momentum and size ranks.
+
+---
+
+## 21. Phone start, stop and sign-in (2026-12-24) — `phone_app/`, `auth/phone.py`, `phone_link/`, `desk/phone_control.py`, `desk/phone_books.py`
+
+```
+Phone app ── sealed, signed ──► ntfy.sh ──► phone_link (on the PC) ──► dashboard, /api/phone/do
+          ◄───── sealed ─────── ntfy.sh ◄── phone_link ◄── /api/phone/state
+```
+
+**Three parts, one judge.** The app signs. The link program (`scripts/phone_link.py`, a Windows task) carries messages and opens `ZILLERS.exe` when it is closed. The dashboard decides: `PhoneAuth.accept` checks every command again, so the link program cannot start anything by itself.
+
+**A command** is a small JSON text signed with ECDSA P-256. It counts if all of this holds:
+
+1. The paired phone's key signed it. The text `zillers-phone 1` goes in front, so the key is good for nothing else.
+2. It is at most 120 s old. The app uses the PC's clock, taken from its last message.
+3. Its number was never used before. Used numbers are kept in `users.db`, also across restarts.
+4. It is one of three: `start` with PAPER or TESTNET, `stop`, or the approval of one particular sign-in request.
+5. The person who paired the phone is still admin.
+
+`start` runs the same START ALL as the button and is refused during a halt or while the fleet runs. `stop` works at any time, also during the checks: it skips the remaining steps and undoes a launch that is just happening. A running fleet sells everything first; the answer does not wait for that, and the status says `stopping` meanwhile. There is no command for LIVE, RESUME, settings or pairing.
+
+**The key** is made in the phone's security chip (StrongBox) if it has one, otherwise in its protected hardware. Every signature needs a strong biometric check. Changing the fingerprints makes the key void.
+
+**Messages** are sealed with AES-256-GCM, with one key per direction made from the secret in the QR code (HKDF-SHA256). The direction and the channel are part of the seal, so a message can be neither sent back nor moved to another channel. ntfy.sh is told not to store them.
+
+**Pairing** needs the admin session and the password. The QR code is valid for 120 s and holds the relay address, a random channel, the secret, and the hash of a random number the PC has already chosen. The phone answers with its public key, signed. Only then does the PC reveal the number, and both sides show six digits made from the key and that number. Somebody who photographed the code cannot make their own key show the same digits. A second phone that answers the same code is refused. The new phone counts only after the admin has confirmed the digits, and it replaces the old one.
+
+**Signing in on the PC.** The browser asks and gets a ticket that only it knows. The PC and the phone show the same two digits. After the fingerprint, the browser that holds the ticket gets a normal admin session, once.
+
+**The results.** `pnl.build_short` puts the P&L page into a few numbers, and `tests/test_phone_pnl.py` keeps the two equal. The journal does not say in which mode a closed trade ran, so that comes from its buy: a stop-loss id that starts with `paper_stop_` was PAPER, everything else TESTNET. A day begins at midnight in India. The rate to rupees is fetched again after an hour. As long as there is none, the one from the day the account began counts.
+
+`PhoneBooks` reads the results and the open trades in a thread of its own, so that slow prices can't hold up the state: after 2 s it goes out with the numbers read just before, or without any if those are older than 90 s. The dashboard uses it while it runs. **While ZILLERS is closed**, the link program reads the same files with the same code, without writing to them, and asks for prices once a minute at most. What Binance does in the meantime it can't know: a TESTNET stop-loss that fills is booked at the next start. The app therefore says how many trades ZILLERS was closed with, and calls them "left open".
+
+**What costs a message.** ntfy.sh allows 250 a day for an internet address, and once they are used up the phone can no longer stop ZILLERS. So a moving profit is not news, only a trade that opens or closes is. While it is on the screen, the app says hello after 2, 4, 8 and then every 15 minutes, and names that time (`"s"`). The PC sends news for so long and 30 s more. If the PC does not answer, the app asks again after 30 s, then less and less often. An app that stays open for a whole day needs 198 messages plus one for each piece of news; with a hello every two minutes it would be 1,440. What the screen shows can therefore be old, and after two and a half minutes it says from when it is.
+
+**Who may call the routes.** `/api/phone/offer` and `/api/phone/do` refuse every request that comes from a web page. `/api/phone/signin` refuses other websites; whoever asks still needs your fingerprint on the matching number. Pairing, confirming, cancelling and removing need the admin session and its CSRF token, and pairing and removing also the password. All of them have rate limits.
+
+**The screen.** The whole wheel is on the screen with a mark for every check, and the texts and buttons above it are as wide as its steel. The text at the wheel says what turning it does. While it cannot be turned it is dark. When the texts and buttons need more room it goes down: only as far as they need while its hub stays whole, otherwise to its rim. On a small screen or with large text the words come first, and today's result gives way. The measures are in `Turning.kt`, in units of a 320th of the screen's width. Test builds can show every state with made-up data (`SamplesActivity`, connected to nothing).
+
+**Tests.** `tests/test_phone_auth.py`, `test_phone_control.py`, `test_phone_link.py` and `test_phone_pnl.py` for the PC, and 69 tests in `phone_app` for the app. Both sides must read and write the same test messages (`phone_app/app/src/test/resources/vectors.json`). The 67 tests run on unshrunk code. The finished app is shrunk, so `phone_app/build.ps1` also stops if the shrinker removed a constructor that a library calls by name (`app/proguard-rules.pro`): without it the app crashed when it was opened unpaired.

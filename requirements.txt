@@ -34,5 +34,8 @@ pytest==9.2.0
 joblib==1.6.0
 lightgbm==4.7.0
 scikit-learn==1.9.1
+# Phone app: checks its signatures, seals its messages, draws the pairing code
+cryptography==50.0.2
+segno==1.6.6
 # Live Binance prices (without it the app polls instead)
 websockets==17.4

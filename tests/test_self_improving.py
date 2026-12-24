@@ -134,7 +134,8 @@ def test_scale_out_choice_needs_evidence(tmp_path):
     assert adapt.scale_out_choice(ctl, rows[:10] + [{"strategy": "t", "ret": 0, "ret_so": 0}]) == []
 
 
-def test_paper_scale_out_books_half_and_reports_one_close(tmp_path):
+def _sell_half_first(tmp_path, *prices):
+    """A PAPER trade of 100 units (bought at 1.00, stop 0.98, target 1.04) that sells half at 1.02, shown these prices."""
     from cryptoscope.orchestrator.bots.execution_bot import ExecutionBot
     from cryptoscope.orchestrator.event_bus import EventBus
     from cryptoscope.orchestrator.events import MarketUpdate, PositionClosed
@@ -152,19 +153,29 @@ def test_paper_scale_out_books_half_and_reports_one_close(tmp_path):
         ex.active_positions["ADAUSDT"] = {"symbol": "ADAUSDT", "side": "BUY", "quantity": 100.0, "entry_price": 1.0,
                                           "stop_price": 0.98, "target_price": 1.04, "created_at": time.time(),
                                           "mode": "PAPER", "peak": 1.0, "strategy_id": "s", "expires_at": None}
-        out = []
+        out, after = [], []
 
         async def emit(ev):
             out.append(ev)
         ex.emit = emit
-        await ex._check_position_exits(MarketUpdate(symbol="ADAUSDT", price=1.025))     # past half-way (1.02)
-        mid = dict(ex.active_positions["ADAUSDT"])
-        await ex._check_position_exits(MarketUpdate(symbol="ADAUSDT", price=0.99))      # back below break-even
-        return mid, [e for e in out if isinstance(e, PositionClosed)]
-    mid, closes = asyncio.run(go())
-    assert mid["quantity"] == pytest.approx(50.0) and mid["stop_price"] >= 1.002
+        for price in prices:
+            await ex._check_position_exits(MarketUpdate(symbol="ADAUSDT", price=price))
+            after.append(dict(ex.active_positions.get("ADAUSDT", {})))
+        return after, [e for e in out if isinstance(e, PositionClosed)]
+    return asyncio.run(go())
+
+
+def test_paper_scale_out_books_half_and_reports_one_close(tmp_path):
+    after, closes = _sell_half_first(tmp_path, 1.025, 0.99)            # past half-way (1.02), then below break-even
+    assert after[0]["quantity"] == pytest.approx(50.0) and after[0]["stop_price"] >= 1.002
     assert len(closes) == 1 and closes[0].quantity == pytest.approx(100.0)
     assert closes[0].pnl_usd > 0                                       # half banked at +2.5 % beats the break-even stop
+
+
+def test_half_way_and_target_in_one_price_check_count_the_trade_once(tmp_path):
+    _, closes = _sell_half_first(tmp_path, 1.05)
+    assert len(closes) == 1 and closes[0].quantity == pytest.approx(100.0)
+    assert 0 < closes[0].pnl_usd < 5.0                                 # 100 units that rose 5 % cannot earn more
 
 
 def test_scalper_promotions_replace_only_scalpers(tmp_path):

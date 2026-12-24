@@ -9,6 +9,7 @@ from cryptoscope.orchestrator.base_bot import BaseBot
 from cryptoscope.orchestrator.event_bus import EventBus
 from cryptoscope.orchestrator.events import BaseEvent, MarketUpdate
 from cryptoscope.market_data.candle_store import CandleStore
+from cryptoscope.market_data.live_prices import LivePrices
 
 logger = logging.getLogger("cryptoscope.orchestrator.data_bot")
 
@@ -31,12 +32,14 @@ class DataBot(BaseBot):
         name: str = "data_bot",
         live: bool = False,
         interval: str = "15m",
+        live_prices: Optional[LivePrices] = None,
     ):
         super().__init__(name, bus)
         self.symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT"] if symbols is None else list(symbols)
         self.poll_interval = poll_interval
         self.candle_store = candle_store or CandleStore()
         self.live = live
+        self.live_prices = live_prices      # current prices, one request for all coins; without it: the last closed minute
         self.interval = interval
         # 250 closed bars (~2.6 days of 15m): enough for 200-bar Lab strategies, 24h returns and VPIN history.
         self.history_bars = 250
@@ -67,6 +70,9 @@ class DataBot(BaseBot):
     async def _round(self) -> None:
         """One price check of every coin: read READERS coins at a time, hand them to the bots one by one."""
         readers = asyncio.Semaphore(self.READERS)
+        coins = [sym for sym in list(self.symbols) if sym not in self._working]
+        if self.live and self.live_prices:
+            await asyncio.to_thread(self.live_prices.refresh, coins)            # one request, for all of them
 
         async def read(sym: str):
             async with readers:
@@ -76,7 +82,7 @@ class DataBot(BaseBot):
                     logger.warning("[%s] Failed to fetch data for %s: %s", self.name, sym, exc)
                     return sym, None
 
-        reads = [asyncio.create_task(read(sym)) for sym in list(self.symbols) if sym not in self._working]
+        reads = [asyncio.create_task(read(sym)) for sym in coins]
         try:
             for ready in asyncio.as_completed(reads):
                 sym, update = await ready
@@ -125,14 +131,17 @@ class DataBot(BaseBot):
         )
 
     def _fetch_live(self, sym: str):
-        """Closed klines for signals plus the latest 1-minute close as the live price.
+        """Closed klines for signals plus the current price; without one, the latest 1-minute close.
 
         Goes through CandleStore.get_fresh_candles (public market data, cached in SQLite), so this
         bot never imports an exchange client; only ExecutionBot does.
         """
         candles = self.candle_store.get_fresh_candles(sym, self.interval, limit=self.history_bars, max_age_multiplier=1.0)
-        minute = self.candle_store.get_fresh_candles(sym, "1m", limit=3, max_age_multiplier=1.0)
-        price = float(minute[-1]["close"]) if minute else None
+        # After the candles: loading them can take a while, and the price must be the one of right now.
+        price = self.live_prices.refresh([sym], max_age=3.0).get(sym) if self.live_prices else None
+        if price is None:
+            minute = self.candle_store.get_fresh_candles(sym, "1m", limit=3, max_age_multiplier=1.0)
+            price = float(minute[-1]["close"]) if minute else None
         return candles, price
 
     async def feed_candle(self, symbol: str, candle: Dict[str, Any], history: Optional[List[Dict[str, Any]]] = None) -> MarketUpdate:
@@ -160,8 +169,17 @@ class DataBot(BaseBot):
         await self.emit(mu)
         return mu
 
+    def price_age(self) -> Optional[Dict[str, Any]]:
+        """How old the current prices are, for the Speed panel: coins with one, coins without, oldest age in seconds."""
+        if self.live_prices is None:
+            return None
+        ages = [self.live_prices.age(sym) for sym in list(self.symbols)]
+        have = [a for a in ages if a is not None and a <= 60]
+        return {"coins": len(have), "without": len(ages) - len(have), "oldest_s": round(max(have), 1) if have else None}
+
     def get_health_details(self) -> Dict[str, Any]:
         return {
+            "price_age": self.price_age(),
             "symbols": self.symbols,
             "exit_only": sorted(self.exit_only),
             "working_on": sorted(self._working),

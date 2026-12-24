@@ -16,6 +16,7 @@
 | **RiskBot** | Deterministic 5-gate exposure & circuit breaker | In-process | Peak drawdown (<10%), daily loss (<3%) |
 | **Drift Monitor** | Live-vs-backtest slippage and fill sentinel | In-process | `reports/PHASE_7_DRIFT_REPORT.json` |
 | **Local Model Cache** | Fast local debate & classifier serving | `http://localhost:11434` | `GET http://localhost:11434/api/tags` |
+| **Phone link** | Waits for the paired phone (see Phone app) | Windows scheduled task, opens no port | `work/logs/phone_link.log` |
 | **SQLite Backups** | Daily verified zip at 20:30 (see Daily local backup) | Windows scheduled task | `work/backups/daily/` |
 
 ---
@@ -31,6 +32,9 @@ To halt all order generation and cancel pending working orders:
   ```
 - **Via Telegram**: Send `/kill` to the configured Telegram bot.  
   *Note*: Under Phase 1 & Phase 3 hardening, `/resume` via Telegram is **permanently disabled**. Resuming trading can ONLY occur via local dashboard with admin re-authentication.
+- **Not via the phone app**: turning the wheel to Off sells what the fleet holds and stops it, but sets no halt, so the next start trades again.
+
+**STOP is not the kill switch.** STOP on the System page, Off on the phone and `scripts\zillers_stop.ps1` sell everything the fleet holds first, which can take a minute. The System page then says how many trades were sold and names any that were not. If the testnet gave no clear answer about a sale, there is also an emergency halt: check that coin, then resume as in 2.2. A fleet that says nothing for 90 seconds is stopped anyway, and its trades stay in the books. The kill switch interrupts a sale that is under way, unless you choose HALT + FLATTEN.
 
 ### 2.2 Resuming Trading After a Halt
 1. Navigate to `http://localhost:8900/admin`.
@@ -113,6 +117,15 @@ To halt all order generation and cancel pending working orders:
   2. If exchange orderbook depth has temporarily collapsed, pause trading until spread normalizes.
   3. Clear pause from dashboard or via `m.clear_pause()`.
 
+### Case G: Fleet Halted by the Exchange Check (`Exchange protection mismatch`)
+- **Symptoms**: TESTNET buys nothing and sells nothing at its targets. The System page shows `HALTED`.
+- **Meaning**: Once a minute the fleet compares every open trade with its stop order at the exchange. One did not match: the order is missing and could not be replaced, or it covers another amount.
+- **Resolution**:
+  1. Find the coin in the newest `work/logs/fleet-*.log`: `Exchange protection of <coin> does not match`.
+  2. Look at the time on the Live page (`all trading is halted since ...`). The check repeats every minute, and each new mismatch updates that time. If it stays the same while the fleet runs, everything matches again.
+  3. Press RESUME on the System page and enter your password. The stop orders at the exchange stay active during a halt.
+- **Known false alarm, fixed on 2026-12-24**: a sale at the same moment as this check halted the fleet. A fleet that was started earlier can still do it.
+
 ---
 
 ## 4. Deployment Notes for Always-On Machine
@@ -169,6 +182,32 @@ At month-end or fiscal year-end:
 2. The sanitized CSV is written to `reports/ACCOUNTANT_TRADE_LEDGER.csv`.
 3. Verify that the top line includes the statutory non-tax-advice disclaimer.
 4. Transfer `reports/ACCOUNTANT_TRADE_LEDGER.csv` to your Chartered Accountant / CPA.
+
+## Phone app
+
+The app in `phone_app/` starts and stops ZILLERS, shows the profit and loss and signs the admin in. The Windows task `ZILLERS phone link` runs `scripts/phone_link.py` from the moment you sign in to Windows. That program waits for the phone, opens `dist\ZILLERS.exe` for a start if needed, and passes each command to the dashboard, which checks it itself. While ZILLERS is closed, it reads the results and the open trades from `work/runtime`, changes nothing there, and asks the same public services as the dashboard for prices and the exchange rate. Without a paired phone it contacts nobody.
+
+* **Set it up or repair it:** `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\schedule_phone_link.ps1`. Add `-Remove` to take the task away.
+* **After updating ZILLERS, run the same command again.** The program keeps its old code until it is restarted.
+* **It keeps waiting** after `scripts\zillers_stop.ps1`, so the phone can start ZILLERS again.
+* **Lost phone:** System page, **REMOVE PHONE**, admin password. From that moment every command from it is refused. Until then a finder still needs your fingerprint.
+* **Update the app:** run `phone_app\build.ps1` again and open the new `dist\ZILLERS-phone.apk` on the phone. Android only accepts it if it is signed with the same key, `.android\debug.keystore` in your user folder. With another key, remove the old app, install the new one and pair again.
+* **Pair again** after changing the fingerprints on the phone, after moving to another PC, after restoring an old backup and after changing `ZILLERS_PHONE_RELAY`.
+* **Records:** `work/logs/phone_link.log` says what the program did. Every start, stop and sign-in by phone is in the table `auth_events` of `work/runtime/users.db`. The secret for the messages is in `work/runtime/phone_link.key`; only your Windows account can read it, and the daily backup leaves it out.
+
+| The app says | What it means |
+| --- | --- |
+| No answer | The PC is off, asleep, offline or signed out of Windows, or the program does not run. The Phone panel on the System page says so if it does not |
+| as of, with a time | Nothing is wrong. The app has been open for a while and asks the PC only every few minutes. Touch today's result to ask now |
+| Left open, in the account | ZILLERS is closed, and these are the trades it left open. If Binance has sold a testnet one at its stop-loss since then, the next start books it |
+| No connection, the message service is busy | Too many messages for the moment, or the 250 of the day are used up. They count per internet address, so other ntfy users on the same Wi-Fi count too |
+| ZILLERS did not open on the PC | Open `dist\ZILLERS.exe` by hand and read what it says |
+| Not started, with the name of a check | A critical check of START ALL failed. The report on the System page has the details |
+| Halted | The emergency halt is on. Resume on the PC with your password (2.2) |
+| The fingerprints on this phone have changed, so its key is void | Android made the key unusable, as it should. Pair the phone again |
+| Google's scanner is not ready yet | Google Play services is still loading it. Try again in a minute |
+
+---
 
 ## Daily local backup
 

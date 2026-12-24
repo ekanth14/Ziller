@@ -1,9 +1,16 @@
 # Stop ZILLERS started by the "ZILLERS" desktop shortcut (scripts\zillers_keepalive.ps1):
-# the supervisor, the dashboard and the trading fleet it runs. Open positions stay in the book; the next START ALL
-# manages them again.
+# the supervisor, the dashboard and the trading fleet it runs. A running fleet sells everything it holds first, which can
+# take a minute; what could not be sold stays in the book for the next START ALL.
 $Root = Split-Path -Parent $PSScriptRoot
 $Rt = Join-Path $Root 'work\runtime'
 $StopFile = Join-Path $Rt 'keepalive.stop'
+$py = Join-Path $Root '.venv\Scripts\python.exe'
+if (Test-Path $py) {
+    Push-Location $Root
+    $sold = & $py -B -m cryptoscope.desk.sell_out
+    Pop-Location
+    if ($sold) { Add-Content -Path (Join-Path $Rt 'keepalive.log') -Encoding utf8 -Value ('{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $sold) }
+}
 Set-Content -Path $StopFile -Value (Get-Date -Format o) -Encoding ascii     # the supervisor exits its loop on this
 
 function Stop-Tree([int]$procId) { if ($procId -gt 0) { & taskkill.exe /PID $procId /T /F 2>&1 | Out-Null } }

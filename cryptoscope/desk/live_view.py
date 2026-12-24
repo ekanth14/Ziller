@@ -339,6 +339,32 @@ def _status(book: Dict[str, Any], fleet_started: Optional[float] = None) -> str:
     return "WATCHING"
 
 
+def _result(p: Dict[str, Any], px: Optional[float]) -> tuple:
+    """(invested, value now, result before fees, result after fees) of an open position at price `px`."""
+    cost = p["quantity"] * p["entry"]
+    value = p["quantity"] * px if px else None
+    gross = (px - p["entry"]) * p["quantity"] if px else None
+    return cost, value, gross, gross - p["entry_fees"] - (value or 0) * EXIT_FEE if gross is not None else None
+
+
+def open_trades(runtime_dir: Path, prices: PriceCache, since: Optional[float] = None) -> List[tuple]:
+    """(coin, mode, result after fees as a fraction or None) of every open trade, the same numbers as the LIVE page. A file
+    that cannot be read raises sqlite3.Error: that is not the same as no trades."""
+    runtime_dir = Path(runtime_dir)
+    conn = _ro(runtime_dir / "orchestrator_execution.db")
+    if conn is None:
+        return []
+    with closing(conn):
+        held = [r["symbol"] for r in conn.execute("SELECT symbol FROM positions")]
+    marks, books, out = prices.prices(held), _books(runtime_dir, held, since, time.time()), []
+    for sym in held:
+        p = books[sym]["position"]
+        if p:
+            cost, _, _, net = _result(p, marks.get(sym))
+            out.append((sym, p["mode"], net / (cost + p["entry_fees"]) if net is not None and cost else None))
+    return out
+
+
 def build_live(runtime_dir: Path, fleet_status: Dict[str, Any], prices: PriceCache, now: Optional[float] = None,
                with_detail: Optional[str] = None, since: Optional[float] = None,
                health: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -371,10 +397,7 @@ def build_live(runtime_dir: Path, fleet_status: Dict[str, Any], prices: PriceCac
                "last": book["last"], "counts": book["counts"], "last_trade_at": book["last_trade_at"],
                "exit_only": sym in exit_only}
         if p:
-            cost = p["quantity"] * p["entry"]
-            value = p["quantity"] * px if px else None
-            gross = (px - p["entry"]) * p["quantity"] if px else None
-            net = gross - p["entry_fees"] - (value or 0) * EXIT_FEE if gross is not None else None
+            cost, value, gross, net = _result(p, px)
             row.update(position=p, invested=cost + p["entry_fees"], value=value, upnl_gross=gross, upnl=net,
                        upnl_pct=net / (cost + p["entry_fees"]) if net is not None and cost else None,
                        to_stop=(p["stop"] / px - 1) if px and p["stop"] else None,

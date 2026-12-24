@@ -54,15 +54,17 @@ class Check:
 
 
 class StartupRunner:
-    def __init__(self, build_checks: Callable[[str], List[Check]]):
+    def __init__(self, build_checks: Callable[[str], List[Check]], undo: Optional[Callable[[], Any]] = None):
         self.build_checks = build_checks
+        self.undo = undo                         # stops what a launch step started
+        self._cancelled = False
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._state: Dict[str, Any] = {"running": False, "steps": [], "on_board": None, "summary": "Not started"}
 
     def status(self) -> Dict[str, Any]:
         with self._lock:
-            s = dict(self._state)
+            s = dict(self._state, cancelled=self._cancelled)
             s["steps"] = [asdict(x) for x in self._state.get("steps", [])]
         return s
 
@@ -74,12 +76,18 @@ class StartupRunner:
             if self._thread and self._thread.is_alive():
                 raise RuntimeError("Startup is already running")
             checks = self.build_checks(mode)
+            self._cancelled = False
             self._state = {"running": True, "mode": mode, "actor": actor, "started_at": time.time(), "finished_at": None,
                            "steps": [Step(c.key, c.label, c.group, c.critical, c.launch) for c in checks],
                            "on_board": None, "summary": "Running checks…"}
             self._thread = threading.Thread(target=self._run, args=(checks,), daemon=True, name="startup")
             self._thread.start()
         return self.status()
+
+    def cancel(self) -> None:
+        """Skip every step that is left. A launch that is running right now is undone as soon as it returns."""
+        with self._lock:
+            self._cancelled = self._cancelled or bool(self._state["running"])
 
     def wait(self, timeout: Optional[float] = None) -> None:
         if self._thread:
@@ -96,6 +104,9 @@ class StartupRunner:
             for i, c in enumerate(checks):
                 if c.launch != phase_launch:
                     continue
+                if self._cancelled:
+                    self._set(i, status="skipped", detail="stopped before this step")
+                    continue
                 if c.launch and critical_failed:
                     self._set(i, status="skipped", detail="not launched: " + ", ".join(critical_failed) + " failed")
                     continue
@@ -111,6 +122,8 @@ class StartupRunner:
                 self._set(i, status=status, detail=str(detail)[:400], latency_ms=round((time.perf_counter() - t0) * 1000, 1))
                 if status == "fail" and c.critical:
                     critical_failed.append(c.label)
+                if c.launch and self._cancelled and self.undo:
+                    self.undo()
         with self._lock:
             steps = self._state["steps"]
             counts = {k: sum(1 for s in steps if s.status == k) for k in ("ok", "warn", "fail", "skipped")}
@@ -125,7 +138,9 @@ class StartupRunner:
                 else:
                     issues = [f"{x.label}: {x.detail}" for x in launch if x.status != "ok"]
                     launch_note = " Bots launched." if not issues else " Bots launched; " + " | ".join(issues)
-            if on_board:
+            if self._cancelled:
+                on_board, summary = None, "Stopped before the launch."
+            elif on_board:
                 summary = f"All {len(models)} models and systems are on board." + launch_note
             elif critical_failed:
                 summary = f"NOT on board: critical check failed ({', '.join(critical_failed)})." + launch_note

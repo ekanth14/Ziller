@@ -46,6 +46,7 @@
 - **Trades automatically.** A fleet of small bots turns signals into trades. Each one has to pass an AI debate and fixed risk rules first.
 - **Learns from its own decisions.** Every hour it replays past decisions and blocks or shrinks the kinds of trades that lost money. A strategy can only grow after it has proven itself on at least 30 closed trades.
 - **Stops when something is wrong.** A durable emergency halt stays on across restarts until the admin clears it.
+- **Starts from your phone.** An Android app starts and stops it from anywhere, shows your profit and loss, and signs you in on the PC with your fingerprint.
 
 ### New in version 1.1.0
 
@@ -64,6 +65,12 @@ Install it from the [latest release](https://github.com/ekanth14/Ziller/releases
 
 ### Also new in December 2026
 
+- **Phone app** for Android that starts and stops ZILLERS, shows your profit and loss and replaces typing the password. [See below](#phone-app)
+- **Faster selling.** Open trades are checked against the current price every 3 seconds. Before, that price could be two minutes old.
+- **Stopping sells everything.** The fleet sells its open trades for USDT before it stops. [See below](#starting-and-stopping)
+- **Last price check** that skips a buy when the price moved away while the AI was thinking.
+- **No more halts from its own sales.** Selling a coin during the exchange check of every minute could stop the whole TESTNET fleet.
+- **Speed panel** on the System page: how old the prices are, and how long the AI and the orders take.
 - **Installable packages**: a Windows app, an npm package and a Docker image.
 - **Desktop app** that opens ZILLERS in its own window and restarts the dashboard after a crash.
 - **Learning agent** that learns from every decision, taken or blocked, and drops lessons that stop being true.
@@ -133,8 +140,10 @@ flowchart TD
     E -->|approve| F{{Risk rules and<br/>learned lessons}}
     F -->|veto| X
     F -->|approve| G[Size the trade:<br/>caps, then cuts for risk]
-    G --> H[Buy on paper or testnet]
-    H --> I{{Which comes first?}}
+    G --> P{{Price still close to<br/>the price of the idea?}}
+    P -->|no| X
+    P -->|yes| H[Buy on paper or testnet]
+    H --> I{{Which comes first?<br/>Checked every 3 seconds}}
     I --> S[Stop]
     I --> T[Target]
     I --> L[Time limit<br/>4 hours by default]
@@ -218,7 +227,7 @@ This runs every hour. On testnet, a blocking lesson halves the trade instead, un
 
 ```mermaid
 flowchart TD
-    S[START ALL] --> T[Test safety, data,<br/>models and bots]
+    S[START ALL on the PC,<br/>or the wheel on the phone] --> T[Test safety, data,<br/>models and bots]
     T --> C{{Critical checks pass?<br/>Kill switch, risk governor,<br/>Binance, Ollama,<br/>debate model}}
     C -->|no| N[Fleet does not start.<br/>The report says why]
     C -->|yes| F[Fleet is trading]
@@ -235,7 +244,20 @@ flowchart TD
     class N,H stop
 ```
 
-For TESTNET, the testnet account is a critical check too.
+For TESTNET, the testnet account is a critical check too. The phone can start and stop, but it can never clear an emergency halt.
+
+**When you stop the fleet, it first sells everything it holds for USDT.** It sells at the current price, also at a loss, and pays the usual fees. This can take a minute.
+
+| How ZILLERS stops | Open trades |
+| :--- | :--- |
+| **STOP** on the System page, **Off** on the phone, `scripts\zillers_stop.ps1`, or closing the window with **Yes** | Sold first |
+| Kill switch with **HALT + FLATTEN** | Sold |
+| Kill switch with a plain **HALT**, or the autopilot changing its coins | Kept |
+| A crash, or the PC shutting down | Kept until the next start |
+
+- **PAPER and TESTNET:** a TESTNET fleet also sells the PAPER trades left from before. A PAPER fleet never sends an order to the exchange, so TESTNET trades stay open with their stop-loss.
+- **A coin that can't be sold** is tried three times. If that fails, ZILLERS names it and tries to put its stop-loss back at the exchange. If Binance's testnet gives no clear answer about a sale, ZILLERS also halts, and you have to press RESUME before the next start.
+- **Only the fleet's own trades** are sold, not the other coins in your testnet account and not the grid, DCA or carry trades.
 
 ## Features
 
@@ -261,6 +283,9 @@ For TESTNET, the testnet account is a critical check too.
 | **Scanner and autopilot** | Ranks coins and rescans every 4 hours. The autopilot changes the fleet's coins only when no position is open |
 | **Your coin list** | Pin coins to always trade, or keep coins out with `ZILLERS_EXCLUDE_SYMBOLS` |
 | **Meme coins** | The most-traded ones join at half size. You choose how many (0 to 10) and how much trading they need |
+| **Current prices** | One request every 15 seconds brings the price of every coin. Strategies still decide on closed candles |
+| **Fast exits** | Checks every open trade against its stop, target and time limit every 3 seconds, also while the AI is thinking |
+| **Last price check** | Skips a buy if the price has moved more than 30% of the stop distance since the idea, up or down |
 | **Realistic paper fills** | Uses the live bid, ask and order book, and refuses wide spreads |
 | **Manual trades** | The admin can buy, close, move a paper position's stop or target, and pause new trades |
 | **Grid and DCA bots** | Paper bots on real 1-minute candles |
@@ -290,6 +315,7 @@ These panels are on the **Flow** page. They inform you and never open a trade. T
 | **Kill switch** | Stops the fleet and its AI models. The owner can also halt trading from Telegram |
 | **Protections** | Waits after each exit, and pauses trading after repeated stops or losses |
 | **Delisting check** | Reads Binance's notices and stops the fleet from buying a coin that is about to leave the spot market |
+| **Speed panel** | Shows on the System page how old the prices are and how long the AI and the orders take |
 | **Trading loop monitor** | Shows on the Live page if anything delays the checks on stops, and sends an alert |
 | **Fund-size profile** | Fits the number and size of positions to the account and to each coin's volume |
 | **Entry watchdog** | Explains why trades are not happening and sends an alert when a fault blocks them |
@@ -304,6 +330,7 @@ These panels are on the **Flow** page. They inform you and never open a trade. T
 | :--- | :--- |
 | **Dashboard** | Nine pages in the browser, in IST or UTC and in rupees or dollars |
 | **Desktop app** | The same dashboard in its own Windows window |
+| **Phone app** | Start, stop and sign in from an Android phone with your fingerprint, and see your profit and loss. [See below](#phone-app) |
 | **ZILLERS Terminal** | A separate practice terminal for Windows. You type short codes, trade by hand with practice money at live prices, and it needs no server. [See below](#zillers-terminal) |
 | **AI assistants** | A read-only MCP server lets Claude and other assistants read your results. It cannot trade. Start it with `python -m cryptoscope.mcp` |
 | **Terminal view** | A read-only version for the command line. Install `requirements-research.txt`, then run `python -m cryptoscope.tui --url http://127.0.0.1:8900` |
@@ -338,7 +365,7 @@ CME futures positioning, the US macro calendar, the Treasury yield curve, the do
 
 ### System
 
-START ALL tests every part before the bots start and reports what failed. Here one model timed out, so the report says 25 of 26.
+START ALL tests every part before the bots start and reports what failed. Here one model timed out, so the report says 25 of 26. The page also pairs your phone and shows how fast prices, the AI and orders are.
 
 ![System page: the START ALL self-test report](docs/images/screen-system.webp)
 
@@ -411,10 +438,56 @@ Open <http://localhost:8900>, sign in, go to **System**, choose **PAPER** and pr
 | What | Command |
 | :--- | :--- |
 | Build the desktop app, `dist\ZILLERS.exe`, which opens the dashboard in its own window and restarts it after a crash | `powershell -ExecutionPolicy Bypass -File desktop_app\build.ps1` |
-| Stop ZILLERS and its fleet | `powershell -ExecutionPolicy Bypass -File scripts\zillers_stop.ps1` |
+| Sell what the fleet holds, then stop it and ZILLERS | `powershell -ExecutionPolicy Bypass -File scripts\zillers_stop.ps1` |
+| Wait for your phone, needed for the [phone app](#phone-app). Starts by itself whenever you sign in to Windows | `powershell -ExecutionPolicy Bypass -File scripts\schedule_phone_link.ps1` |
 | Back up the trading records every day at 20:30 | `powershell -ExecutionPolicy Bypass -File scripts\schedule_daily_backup.ps1` |
 
 Restore steps are in the [runbook](docs/RUNBOOK.md).
+
+### Phone app
+
+![The ZILLERS phone app on four screens: starting with 13 of 30 checks done, trading on testnet with today's result, the account with a bar for each of the last seven days, and the question before stopping with a list of open trades](docs/images/screen-phone.webp)
+
+An app for Android 13 or newer. Turn the steel wheel to **Paper** or **Testnet** and touch the fingerprint sensor: your PC opens ZILLERS if it is closed and runs START ALL. The marks around the wheel light up as the checks finish. The trades and amounts in the picture are made up.
+
+**Set it up once**
+
+1. Start the small program that waits for your phone. Windows then starts it whenever you sign in.
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\schedule_phone_link.ps1
+   ```
+
+2. Build the app. This needs [Android Studio](https://developer.android.com/studio), or the Android SDK and Java 17. Copy `dist\ZILLERS-phone.apk` to the phone and open it there. Android asks you to allow it.
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File phone_app\build.ps1
+   ```
+
+3. On the **System** page press **PAIR PHONE**, enter your password and scan the code with the app. Both screens then show the same six digits. Compare them and confirm on the PC.
+
+| You do | What happens |
+| :--- | :--- |
+| Turn to **Paper** or **Testnet** | ZILLERS opens if needed, tests everything and starts the fleet |
+| Turn to **Off** | The app lists your open trades and says which ones will be sold. After your fingerprint the fleet sells them and stops |
+| Touch **today's result** under the words | The account opens: its total since it began, a bar for each of the last seven days, Paper and Testnet apart, and the open trades. Touch a bar to see that day |
+| Press **Use phone** in a sign-in box on the PC | Both screens show the same two digits, and your fingerprint signs you in |
+
+The amounts are those of the P&L page, in rupees, or in dollars while the exchange rate is unknown. A day begins at midnight in India. While the app is open, it hears about every trade that closes within seconds. The value of open trades is only as fresh as the last message, so once that is a few minutes old, the app shows its time at the top.
+
+You also see all this while ZILLERS is closed, as long as the PC is on. The open trades are then the ones ZILLERS left open. If Binance sells one of them at its stop-loss in the meantime, the app only knows after the next start.
+
+**What it can't do:** use live trading, resume after an emergency halt, change settings or pair another phone. Your password still works everywhere, and it is needed for resuming, pairing and removing a phone.
+
+**How it is protected**
+
+- **Your fingerprint, every time.** The key that signs each command is made inside the phone's security hardware and can't leave it. The PC only knows the public half. Face unlock works too if Android rates it as equally secure.
+- **Every command counts once**, for two minutes. ZILLERS checks it, not only the program that receives it.
+- **No open port.** Phone and PC both connect outwards to [ntfy.sh](https://ntfy.sh), a free public message service. The messages are encrypted. The service sees a random channel name, the times and the internet addresses. It allows 250 messages a day. A start takes about 20. An app that stays open all day takes about 200, because it asks your PC less and less often. You can use your own ntfy server instead, see `ZILLERS_PHONE_RELAY` in the [settings](#settings).
+- **Scanning the code** uses the scanner in Google Play services. [Google says](https://developers.google.com/ml-kit/vision/barcode-scanning/code-scanner) that the picture stays on the phone. It does collect [usage data](https://developers.google.com/ml-kit/android-data-disclosure), such as the phone model and how fast the scan was.
+- **Lost your phone?** Press **REMOVE PHONE** on the System page. That blocks it at once.
+
+Your PC has to be on and signed in to Windows. One phone can be paired at a time. The app is not part of the downloads, so you need the source code to build it. Help with problems is in the [runbook](docs/RUNBOOK.md#phone-app).
 
 ### ZILLERS Terminal
 
@@ -482,6 +555,7 @@ Set these in `.env`.
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Address of Ollama |
 | `OLLAMA_MODEL` | `qwen3:8b` | Local model |
 | `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `CEREBRAS_API_KEY`, `NVIDIA_API_KEY`, `MISTRAL_API_KEY` | none | Optional free cloud models, tried before Ollama. See the [router guide](docs/LLM_ROUTER.md) |
+| `ZILLERS_PHONE_RELAY` | `https://ntfy.sh` | Message service between the phone app and the PC. Can be your own ntfy server, with https. Pair the phone again after changing it |
 | `ZILLERS_EXCLUDE_SYMBOLS` | none | Coins the fleet never trades, for example `BTCUSDT,ETHUSDT` |
 | `ZILLERS_TRADE_PROFILE` | `SCALP` | `SCALP` aims for 0.5–1% within 4 hours. `SWING` aims for twice the stop within 12 hours |
 | `ZILLERS_MAX_TRADES_PER_DAY` | `12` | New positions per day |
@@ -499,13 +573,14 @@ The 3% daily loss and 10% drawdown limits are fixed in the code and cannot be ch
 | :--- | :--- |
 | **Python** | The app, bots, exchange and AI calls. Also the fallback when a native library is missing |
 | **Rust** | The slow loops of the strategy search, with results identical to Python |
+| **Kotlin** | The phone app |
 | **C++** | Simulations: Monte Carlo drawdown, Hurst exponent, hidden Markov model |
 | **OCaml** | A second version of the risk governor, compared with Python in the start-up self-test |
 | **AnTT** (from Anthropic's Rattle) | Machine-checked proofs about models of the risk governor and of RiskBot, which decides fleet orders |
 
 The native parts are optional. Build them with `python rust/build.py` and `python native/build.py`. The OCaml check covers the risk governor only. The proofs cover RiskBot too, and a test compares their model with the real RiskBot. They first found three gaps in RiskBot, which are now closed. Section 10.6 of the [architecture guide](docs/ALGORITHMS_AND_DECISION_ARCHITECTURE.md) explains them.
 
-**Accounts.** Passwords are hashed with scrypt. Five failed sign-ins lock an account for up to 15 minutes. The server listens only on the computer it runs on, unless you start it with `--host`.
+**Accounts.** Passwords are hashed with scrypt. Five failed sign-ins lock an account for up to 15 minutes. A paired phone can sign the admin in without the password. The server listens only on the computer it runs on, unless you start it with `--host`.
 
 **Costs and Indian tax.** Backtests can apply fees, slippage and Indian crypto tax rules: 31.2% under Section 115BBH with no loss set-off, 1% TDS under Section 194S, and 18% GST on fees. The numbers are estimates, not tax advice.
 
@@ -515,7 +590,7 @@ The native parts are optional. Build them with `python rust/build.py` and `pytho
 .venv\Scripts\python -m pytest -q
 ```
 
-There are 1,600 tests. One of them scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
+There are about 1,850 tests. The phone app has 69 of its own, which run whenever you build it. One test scans your local reports and logs for pieces of the secrets in your `.env`. It can fail on harmless matches, such as a year or a common word.
 
 ## Documentation
 

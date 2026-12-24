@@ -535,20 +535,31 @@ class Autopilot:
         self.last: Dict[str, Any] = {}
         self._skipped: List[str] = []        # TESTNET: coins the last scan left out for their testnet price
         self._stop = threading.Event()
+        self._launch = threading.Lock()      # held while the fleet is being started
         self._thread: Optional[threading.Thread] = None
 
     def start(self, mode: str, actor: str) -> Dict[str, Any]:
+        self._stop.clear()
         self.mode, self.enabled = mode.upper(), True
         result = self._cycle(actor, first=True)
-        if self._thread is None or not self._thread.is_alive():
-            self._stop.clear()
+        if not self._stop.is_set() and (self._thread is None or not self._thread.is_alive()):
             self._thread = threading.Thread(target=self._loop, args=(actor,), daemon=True, name="autopilot")
             self._thread.start()
         return result
 
     def stop(self) -> None:
+        """Stop scanning. The caller stops the fleet right after; a scan still running does not start another one."""
         self.enabled = False
         self._stop.set()
+        with self._launch:                   # a start that is just happening finishes first, so the fleet can be stopped
+            pass
+
+    def _start_fleet(self, top: List[str], actor: str) -> bool:
+        with self._launch:
+            if self._stop.is_set():
+                return False
+            self.fleet.start(self.mode, top, actor)
+            return True
 
     def _loop(self, actor):
         next_scan = time.monotonic() + self.period
@@ -610,13 +621,11 @@ class Autopilot:
         if not top:
             action = "no eligible symbols"
         elif current is None:
-            self.fleet.start(self.mode, top, actor)
-            action = "started"
+            action = "started" if self._start_fleet(top, actor) else "stopped"
         elif sorted(current) != sorted(top):
             if self.positions_open() == 0:
                 self.fleet.stop(reason="autopilot rotation to new top performers")
-                self.fleet.start(self.mode, top, actor)
-                action = "rotated"
+                action = "rotated" if self._start_fleet(top, actor) else "stopped"
             else:
                 action = "rotation deferred (open positions)"
         self.last = {"at": time.time(), "top": top, "action": action, "previous": current,

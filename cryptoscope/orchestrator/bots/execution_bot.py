@@ -12,7 +12,7 @@ import sqlite3
 from cryptoscope.storage.sqlite import connect_database
 from cryptoscope.execution.lifecycle import TestnetLifecycle
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from cryptoscope.orchestrator.base_bot import BaseBot
 from cryptoscope.orchestrator.event_bus import EventBus
@@ -38,6 +38,9 @@ from cryptoscope.execution.binance_testnet import (
 )
 
 logger = logging.getLogger("cryptoscope.orchestrator.execution_bot")
+
+# A buy is skipped once the price has moved this part of the stop distance since the idea (the AI takes about 14 s).
+MAX_MOVE_OF_STOP = 0.30
 
 
 class ExecutionBot(TestnetLifecycle,BaseBot):
@@ -97,6 +100,11 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         self.spread_skips = 0
         self.thin_book_skips = 0
         self.price_gap_skips = 0
+        self.price_moved_skips = 0
+        self.selling_out = False                # everything is being sold before the fleet stops: nothing is bought any more
+        self.sale_pause_s = 2.0                 # before a coin that could not be sold is tried again
+        self.live_prices = None                 # market_data.live_prices.LivePrices, set by the engine; None = no check
+        self.last_exit_check: Optional[float] = None    # when the engine last had a current price for every held coin
         self.maker_unfilled = 0
         self._maker_pending: set = set()
         self._maker_filled: Dict[str, float] = {}
@@ -111,6 +119,7 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
 
         # In-memory working positions & orders
         self.active_positions: Dict[str, Dict[str, Any]] = {}
+        self._coin_locks: Dict[str, Any] = {}      # see TestnetLifecycle.coin_lock
         self.active_orders: Dict[str, Dict[str, Any]] = {}
         self.cached_intents: Dict[str, TradeIntent] = {}
         self.last_exchange_reconciliation = 0.0
@@ -178,27 +187,31 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         - Anything else that does not match the owned protection halts for reconciliation.
         """
         self.last_exchange_reconciliation=time.time()
-        for symbol,pos in list(self.active_positions.items()):
-            try:
-                if pos.get('mode')!='TESTNET':raise ValueError()
-                reference=pos.get('stop_order_id')
-                if not str(reference).isdigit():
-                    self._repair_or_close(symbol,pos);continue
-                order=self.binance_client.get_order(symbol=symbol,order_id=int(reference))
-                status=order.get('status')
-                if status=='FILLED':
-                    actual=self.book_filled_stop(symbol,pos,order)
-                    if actual is not None:self._finalize_closed_position(symbol,pos,'STOP_LOSS',actual)
-                    continue
-                if status in {'CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED'} and float(order.get('executedQty',0))==0:
-                    pos['stop_order_id']=None;self._save_position_db(pos)
-                    self._repair_or_close(symbol,pos);continue
-                if (order.get('symbol')!=symbol or order.get('side')!='SELL' or status!='NEW'
-                    or order.get('type') not in {'STOP_LOSS','STOP_LOSS_LIMIT'}
-                    or abs(float(order.get('origQty',0))-pos.get('protected_quantity',pos['quantity']))>1e-9
-                    or float(order.get('executedQty',0))!=0):raise ValueError()
-            except Exception:
-                self.halt_state.halt('Exchange protection mismatch; reconciliation required',self.name)
+        for symbol in list(self.active_positions):
+            with self.coin_lock(symbol):
+                pos=self.active_positions.get(symbol)
+                if pos is None:continue                # sold since this check began
+                try:
+                    if pos.get('mode')!='TESTNET':raise ValueError()
+                    reference=pos.get('stop_order_id')
+                    if not str(reference).isdigit():
+                        self._repair_or_close(symbol,pos);continue
+                    order=self.binance_client.get_order(symbol=symbol,order_id=int(reference))
+                    status=order.get('status')
+                    if status=='FILLED':
+                        actual=self.book_filled_stop(symbol,pos,order)
+                        if actual is not None:self._finalize_closed_position(symbol,pos,'STOP_LOSS',actual)
+                        continue
+                    if status in {'CANCELED','EXPIRED','EXPIRED_IN_MATCH','REJECTED'} and float(order.get('executedQty',0))==0:
+                        pos['stop_order_id']=None;self._save_position_db(pos)
+                        self._repair_or_close(symbol,pos);continue
+                    if (order.get('symbol')!=symbol or order.get('side')!='SELL' or status!='NEW'
+                        or order.get('type') not in {'STOP_LOSS','STOP_LOSS_LIMIT'}
+                        or abs(float(order.get('origQty',0))-pos.get('protected_quantity',pos['quantity']))>1e-9
+                        or float(order.get('executedQty',0))!=0):raise ValueError()
+                except Exception as exc:
+                    logger.warning('[%s] Exchange protection of %s does not match (%s)',self.name,symbol,type(exc).__name__)
+                    self.halt_state.halt('Exchange protection mismatch; reconciliation required',self.name)
 
     def _repair_or_close(self,symbol,pos):
         outcome,exit_price=self.repair_protection(symbol,pos)
@@ -369,6 +382,20 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         elif isinstance(event, MarketUpdate):
             await self._check_position_exits(event)
 
+    def price_moved_reason(self, intent: TradeIntent) -> Optional[str]:
+        """Why the market has left this idea while it was being judged, or None. No current price counts as left."""
+        if self.live_prices is None:
+            return None
+        price = self.live_prices.refresh([intent.symbol]).get(intent.symbol)
+        if price is None:
+            return f"NO_CURRENT_PRICE: no current price for {intent.symbol}"
+        move = price / intent.entry_price - 1
+        limit = MAX_MOVE_OF_STOP * abs(intent.entry_price - intent.stop_loss) / intent.entry_price
+        if abs(move) <= limit:
+            return None
+        return (f"PRICE_MOVED: {intent.symbol} is {abs(move) * 100:.2f}% {'below' if move < 0 else 'above'} the idea's price "
+                f"(limit {limit * 100:.2f}%, {MAX_MOVE_OF_STOP:.0%} of the stop distance)")
+
     def entry_is_working(self, intent_id: str) -> bool:
         """True while an approved entry can still fill after the approval call returned (a resting maker order)."""
         task = self.working_entries.get(intent_id)
@@ -392,7 +419,7 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         await self._execute_approved_trade(risk)
 
     async def _execute_approved_trade(self, risk: RiskDecision) -> None:
-        if self.halt_state.snapshot()['halted']:
+        if self.selling_out or self.halt_state.snapshot()['halted']:
             return
         intent = self.cached_intents.get(risk.intent_id)
         if not intent:
@@ -406,8 +433,15 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         if symbol != intent.symbol:
             self.halt_state.halt('Approved symbol conflicts with trade intent',self.name)
             return
+        # These wait for an answer, so they come before the position checks below: nothing may slip in between those and
+        # the order. A resting paper order that already filled is past this point.
+        if side == "BUY" and self.mode in ("PAPER", "TESTNET") and intent.intent_id not in self._maker_filled:
+            moved = await asyncio.to_thread(self.price_moved_reason, intent)
+            if moved:
+                self.price_moved_skips += 1
+                logger.warning("[%s] Skipping %s entry, no order sent: %s", self.name, symbol, moved)
+                return
         if self.mode == "TESTNET" and side == "BUY":
-            # Before the position checks below: nothing may slip in between them and the order while this one waits.
             gap = await asyncio.to_thread(self.testnet_gap_reason, intent)
             if gap:
                 self.price_gap_skips += 1
@@ -502,6 +536,8 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                     executed_price = fill["price"]
                 else:
                     executed_price = market_fill("BUY", price, quote, self.fill_cfg["slippage"])
+            if self.selling_out:                        # it began while this buy waited for a price; no more waiting from here on
+                return
             stop_order_id = None if self.mode == 'TESTNET' else f"paper_stop_{int(time.time()*1000)}"
 
             # Check mock order executor hook if set for failure injection testing
@@ -513,7 +549,7 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                 price = res.get("executed_price", price)
                 executed_price = price
             elif self.mode == "TESTNET":
-                testnet_position=self._testnet_entry(intent,qty)
+                with self.coin_lock(symbol):testnet_position=self._testnet_entry(intent,qty)
                 qty=testnet_position['quantity'];executed_price=testnet_position['entry_price']
                 stop_order_id=testnet_position.get('stop_order_id')
 
@@ -650,13 +686,26 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                 exit_price = target
 
         if exit_triggered:
-            if self.mode=='TESTNET':
+            closed = self._sell(sym, pos, exit_reason, exit_price)
+            if closed is not None:
+                await self.emit(closed)
+
+    def _sell(self, sym: str, pos: Dict[str, Any], exit_reason: str, exit_price: float) -> Optional[PositionClosed]:
+        """Sell a position and take it out of the books; None if it could not be sold or is already booked.
+
+        Not `async`: it holds the coin's lock, so the exchange check never sees a half-finished sale."""
+        side, entry, qty = pos["side"], pos["entry_price"], pos["quantity"]
+        with self.coin_lock(sym):
+            parked = self.parked_symbols.get(sym) == "PAPER" == pos.get("mode")      # see _parked_paper
+            if not parked and self.active_positions.get(sym) is not pos:
+                return None                            # the exchange check has just booked it
+            if self.mode=='TESTNET' and not parked:
                 actual=self._confirmed_testnet_close(sym,pos)
-                if actual is None:return
+                if actual is None:return None
                 exit_price=actual
                 qty=pos.get('closed_quantity',qty)
             pnl_usd = (exit_price - entry) * qty if side == "BUY" else (entry - exit_price) * qty
-            if self.mode != 'TESTNET':
+            if self.mode != 'TESTNET' or parked:
                 # software modes: subtract the same fee used for entry accounting on both legs (0.1 %, 0.075 % with BNB)
                 pnl_usd -= float(self.fill_cfg.get("fee", 0.001)) * (entry * qty + exit_price * qty)
             part = pos.get("scaled_out")
@@ -678,10 +727,10 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                 exit_reason=exit_reason,
                 commission_by_asset=pos.get('commission_by_asset',{}),fee_valuation_complete=pos.get('fee_valuation_complete',True)
             )
-            self.active_positions.pop(sym, None)
+            (self.parked_symbols if parked else self.active_positions).pop(sym, None)
             self._remove_position_db(sym)
             logger.info("[%s] Position %s CLOSED via %s @ %.4f (PnL: $%.2f, %.2f%%)", self.name, sym, exit_reason, exit_price, pnl_usd, pnl_pct)
-            await self.emit(closed)
+            return closed
 
     def _maybe_scale_out(self, pos: Dict[str, Any], price: float) -> None:
         """Paper scale-out (learning/adapt.py turns it on per strategy when replays show it helps): at half-way to
@@ -726,6 +775,70 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
                 self.active_positions[symbol].pop("force_exit", None)
         return symbol not in self.active_positions
 
+    async def sell_everything(self, told: Callable[[str], None] = lambda text: None, tries: int = 3) -> Dict[str, Any]:
+        """Sell every open trade at the current price and buy nothing any more; the fleet is stopped right after.
+
+        Also during a halt: it only takes risk away. A coin that cannot be sold is tried again, does not keep the others,
+        and gets its stop-loss at the exchange back. A TESTNET fleet also sells the PAPER trades left from before; a PAPER
+        fleet never touches the exchange. Returns {"sold": how many, "left": the coins still held}."""
+        self.selling_out = True
+        for entry in list(self.working_entries.values()):
+            entry.cancel()
+        if self.mode == "TESTNET":
+            await asyncio.to_thread(self.reconcile_uncertain_entries, cancel_working=True)
+        parked, sold = await asyncio.to_thread(self._parked_paper), 0
+
+        def held() -> Dict[str, Dict[str, Any]]:
+            return {**self.active_positions, **{s: p for s, p in parked.items() if s in self.parked_symbols}}
+        for n in range(1, tries + 1):
+            if n > 1:
+                await asyncio.sleep(self.sale_pause_s)
+            todo = held()
+            for i, (sym, pos) in enumerate(todo.items()):
+                told(f"{len(todo) - i} to sell, try {n}")
+                closed = await asyncio.to_thread(self._sell_now, sym, pos)
+                if closed is not None:
+                    sold += 1
+                    await self.emit(closed)
+            if not held():
+                break
+        for sym, pos in list(self.active_positions.items()):
+            told(f"{sym} could not be sold")
+            if self.mode == "TESTNET" and not pos.get("stop_order_id"):
+                await asyncio.to_thread(self._protect_again, sym, pos)
+        left = sorted({*held(), *self.parked_symbols})
+        logger.warning("[%s] Sold everything before the stop: %d trades%s", self.name, sold, f", still held: {', '.join(left)}" if left else "")
+        return {"sold": sold, "left": left}
+
+    def _sell_now(self, sym: str, pos: Dict[str, Any], reason: str = "SOLD_AT_END") -> Optional[PositionClosed]:
+        """The reason must not contain STOP: the protections would count a loss as a stop-loss and pause the next start."""
+        if self.mode == "TESTNET" and pos.get("mode") != "PAPER":
+            return self._sell(sym, pos, reason, pos["entry_price"])          # the exchange says what it was sold for
+        price = self.live_prices.refresh([sym]).get(sym) if self.live_prices is not None else None
+        if price is None:
+            return None
+        return self._sell(sym, pos, reason, price * (1 - float(self.fill_cfg.get("slippage", 0.0))))
+
+    def _protect_again(self, sym: str, pos: Dict[str, Any]) -> None:
+        try:
+            with self.coin_lock(sym):
+                self._repair_or_close(sym, pos)
+        except Exception as exc:
+            logger.error("[%s] %s could not be sold and has no stop-loss at the exchange (%s)", self.name, sym, type(exc).__name__)
+
+    def _parked_paper(self) -> Dict[str, Dict[str, Any]]:
+        """The PAPER trades this TESTNET fleet left alone. They are only rows in the books, so any fleet can sell them."""
+        coins = [s for s, mode in self.parked_symbols.items() if mode == "PAPER"]
+        out: Dict[str, Dict[str, Any]] = {}
+        with closing(connect_database(str(self.db_path), readonly=True)) as db:
+            db.row_factory = sqlite3.Row
+            for sym in coins:
+                row = db.execute("SELECT * FROM positions WHERE symbol=?", (sym,)).fetchone()
+                extra = db.execute("SELECT payload FROM position_details WHERE symbol=?", (sym,)).fetchone()
+                if row is not None:
+                    out[sym] = {**dict(row), **(json.loads(extra["payload"]) if extra else {})}
+        return out
+
     async def emergency_protect_positions(self, reason: str) -> None:
         """Trigger emergency position protection when supervisor heartbeat is lost."""
         self.halt_state.halt(reason, self.name)
@@ -754,25 +867,33 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         """Immediately market close all open positions."""
         closed_count = 0
         for sym, pos in list(self.active_positions.items()):
-            if self.mode == "TESTNET":
-                actual=self._confirmed_testnet_close(sym,pos)
-                if actual is None:continue
-            else:actual=pos['entry_price']
+            if self.mode == "PAPER" and self.live_prices is not None:        # booked at what it is worth, not at what it cost
+                closed = await asyncio.to_thread(self._sell_now, sym, pos, "MANUAL_FLATTEN")
+                if closed is not None:
+                    await self.emit(closed)
+                    closed_count += 1
+                    continue
+            with self.coin_lock(sym):
+                if self.active_positions.get(sym) is not pos:continue      # sold since this began
+                if self.mode == "TESTNET":
+                    actual=self._confirmed_testnet_close(sym,pos)
+                    if actual is None:continue
+                else:actual=pos['entry_price']
 
-            closed = PositionClosed(
-                symbol=sym,
-                side=pos["side"],
-                entry_price=pos["entry_price"],
-                exit_price=actual,
-                quantity=pos.get("closed_quantity",pos["quantity"]),
-                pnl_usd=(actual-pos['entry_price'])*pos.get('closed_quantity',pos['quantity'])*(1 if pos['side']=='BUY' else -1),
-                pnl_pct=(actual/pos['entry_price']-1)*100*(1 if pos['side']=='BUY' else -1),
-                duration_seconds=0.0,
-                exit_reason="MANUAL_FLATTEN",
-                commission_by_asset=pos.get('commission_by_asset',{}),fee_valuation_complete=pos.get('fee_valuation_complete',True)
-            )
-            self.active_positions.pop(sym, None)
-            self._remove_position_db(sym)
+                closed = PositionClosed(
+                    symbol=sym,
+                    side=pos["side"],
+                    entry_price=pos["entry_price"],
+                    exit_price=actual,
+                    quantity=pos.get("closed_quantity",pos["quantity"]),
+                    pnl_usd=(actual-pos['entry_price'])*pos.get('closed_quantity',pos['quantity'])*(1 if pos['side']=='BUY' else -1),
+                    pnl_pct=(actual/pos['entry_price']-1)*100*(1 if pos['side']=='BUY' else -1),
+                    duration_seconds=0.0,
+                    exit_reason="MANUAL_FLATTEN",
+                    commission_by_asset=pos.get('commission_by_asset',{}),fee_valuation_complete=pos.get('fee_valuation_complete',True)
+                )
+                self.active_positions.pop(sym, None)
+                self._remove_position_db(sym)
             await self.emit(closed)
             closed_count += 1
         logger.warning("[%s] Flattened %d positions: %s", self.name, closed_count, reason)
@@ -785,6 +906,8 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
         is acknowledgement of the request, not proof of an exchange fill.
         Unknown/partial exposure remains halted for manual reconciliation.
         """
+        if self.selling_out:
+            return 0
         state=self.halt_state.snapshot()
         if state['halted'] and self.mode=='TESTNET':
             # blocking exchange I/O runs off the event loop so heartbeats keep flowing
@@ -835,6 +958,8 @@ class ExecutionBot(TestnetLifecycle,BaseBot):
             "watchdog_grace_sec": self.watchdog_grace_sec,
             "halted": self.halt_state.snapshot()['halted'],
             "price_gap_skips": self.price_gap_skips,
+            "price_moved_skips": self.price_moved_skips,
+            "seconds_since_exit_check": None if self.last_exit_check is None else round(time.time() - self.last_exit_check, 1),
             "exchange_cooldown_seconds": max(0.0, round(self.binance_client.retry_after_monotonic - time.monotonic(), 1)),
             "seconds_since_exchange_reconcile": round(time.time() - self.last_exchange_reconciliation, 1),
         }

@@ -11,6 +11,7 @@ password re-entry). Every command is audited in the queue table with its outcome
 - PAUSE / RESUME: stop / restart NEW bot entries; exits keep running.
 - ADD_SYMBOLS / REMOVE_SYMBOLS {symbols}: change the coins the fleet watches and trades, live. A removed coin that is
   still held stays watched, exit-only (no new entries), and leaves the list once its position is closed.
+- SELL_ALL: buy nothing more and sell every open trade at the current price; the fleet is stopped right after.
 - TV_SIGNAL {action, symbol, strategy, stop_pct, target_pct}: a TradingView alert (desk/tradingview.py). A buy becomes
   an ordinary trade idea "tradingview:<strategy>" that goes through the debate, analysts, controller and risk limits
   like any bot idea (it is NOT marked manual); a close only closes a position the same TradingView strategy opened.
@@ -193,6 +194,17 @@ class CommandBot(BaseBot):
         if not closed:
             raise CommandError(f"Could not close {sym} (see the fleet log)")
         return f"Closed {sym} at market"
+
+    async def _sell_all(self, p, cmd):
+        def told(text: str) -> None:
+            self._last_heartbeat = time.time()           # a long sale is no hanging bot
+            self.queue.progress(cmd["id"], text)
+        self.strategy_bot.pause("Selling everything before the stop")
+        out = await self.execution_bot.sell_everything(told=told)
+        text = f"Sold {out['sold']} trade{'' if out['sold'] == 1 else 's'}"
+        if out["left"]:
+            raise CommandError(f"{text}. Not sold: {', '.join(out['left'])}")
+        return text
 
     async def _modify(self, p, cmd):
         sym = str(p["symbol"]).upper()

@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 
+import psutil
 import pytest
 
 if os.name != "nt":
@@ -96,11 +97,11 @@ def test_it_cannot_start_other_programs(folder):
 # ------------------------------------------------------------------ never without the sandbox, never left behind
 def test_without_a_sandbox_nothing_is_started(folder, monkeypatch):
     monkeypatch.setattr(sb, "is_contained", lambda process: False)
-    before = _count("cmd.exe")
+    before = _started_here("cmd.exe")
     with pytest.raises(sb.SandboxError):
         sb.Sandbox(SYS / "cmd.exe", ("/d", "/k"), writes=folder / "data", name=NAME)
     time.sleep(0.3)
-    assert _count("cmd.exe") <= before
+    assert _started_here("cmd.exe") <= before
 
 
 def test_a_container_that_cannot_be_made_is_an_error(folder):
@@ -110,14 +111,20 @@ def test_a_container_that_cannot_be_made_is_an_error(folder):
 
 def test_it_ends_when_its_owner_lets_go(folder):
     box = sb.Sandbox(SYS / "cmd.exe", ("/d", "/k"), writes=folder / "data", name=NAME)
-    assert box.running()
+    assert box.running() and _started_here("cmd.exe") == 1
     box.stop()
-    assert not box.running()
+    assert not box.running() and _started_here("cmd.exe") == 0
 
 
-def _count(name):
-    out = subprocess.run([str(SYS / "tasklist.exe"), "/fi", f"imagename eq {name}", "/nh"], capture_output=True, text=True)
-    return out.stdout.lower().count(name)
+def _started_here(name):
+    """How many programs with this name these tests have running. Other programs on the PC open command windows at any time."""
+    found = 0
+    for child in psutil.Process().children(recursive=True):
+        try:
+            found += child.name().lower() == name
+        except psutil.NoSuchProcess:
+            pass
+    return found
 
 
 # ------------------------------------------------------------------ the bridge

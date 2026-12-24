@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import math
+import threading
 import time
 import uuid
 
@@ -19,6 +20,12 @@ MISSING_ORDER_AGE_S=60.0   # a younger order may still be on its way, so "does n
 
 
 class TestnetLifecycle:
+    def coin_lock(self,symbol):
+        """Held by whoever buys, sells, checks or repairs this coin at the exchange. Orders run on the event loop, the exchange
+        check of every minute in a thread of its own: without the lock the check takes a half-finished order for an error and
+        halts the fleet. Never `await` while holding it."""
+        return self._coin_locks.setdefault(symbol,threading.RLock())
+
     def _rules(self,symbol):
         return SymbolRules(self.binance_client.get_symbol_info(symbol))
 
@@ -53,6 +60,11 @@ class TestnetLifecycle:
     def _set_order_status(self,reference,status):
         with closing(connect_database(self.db_path)) as db:
             db.execute('UPDATE orders SET status=? WHERE order_id=?',(status,reference));db.commit()
+
+    def _order_status(self,reference):
+        with closing(connect_database(self.db_path,readonly=True)) as db:
+            row=db.execute('SELECT status FROM orders WHERE order_id=?',(reference,)).fetchone()
+        return row[0] if row else None
 
     def _settle_working_order(self,symbol,order):
         if order.get('status') not in TERMINAL:
@@ -149,42 +161,44 @@ class TestnetLifecycle:
         with closing(connect_database(self.db_path,readonly=True)) as db:
             pending=db.execute("SELECT order_id,intent_id,symbol FROM orders WHERE status='RECONCILE_REQUIRED' AND order_id LIKE 'entry_%'").fetchall()
         for reference,intent_id,symbol in pending:
-            try:
-                prior=self._read_observation(reference) or {}
-                order=self.binance_client.get_order(symbol=symbol,client_order_id=reference)
-                if cancel_working and order.get('status') not in TERMINAL:
-                    order=self._settle_working_order(symbol,order)
-                if float(order.get('executedQty',0))==0 and order.get('status') in TERMINAL:
-                    self._set_order_status(reference,order['status']);continue
-                bracket=prior.get('bracket')
-                if not bracket:raise ValueError('Entry bracket unavailable')
-                # Reconstructing inventory is read-only with respect to the
-                # exchange. Protection placement needs an explicit repair call.
-                summary=self._observation(reference,order,self._rules(symbol))
-                net=summary['gross']-summary['base_fee'];cost=summary['quote']+summary['quote_fee']
-                if net<=0:raise ValueError('No net inventory')
-                if symbol in self.active_positions:
-                    pos=self.active_positions[symbol]
-                    if pos.get('entry_reference')!=reference:raise ValueError('Conflicting recovered entry')
-                    consumed=0.
-                    for ref in pos.get('exit_references',[]):
-                        prior_exit=(self._read_observation(ref) or {}).get('summary')
-                        if prior_exit is None:raise ValueError('Recovered close evidence incomplete')
-                        consumed+=prior_exit['gross']+prior_exit['base_fee']
-                    if consumed>net+1e-9:raise ValueError('Recovered inventory conflict')
-                    pos.update(quantity=max(0.,net-consumed),entry_price=cost/net,entry_cost_usd=cost,entry_quantity=net,
-                        entry_commissions=summary['fees'],commission_by_asset=summary['fees'],fee_valuation_complete=summary['valuation_complete'])
-                    self._save_position_db(pos)
+            with self.coin_lock(symbol):
+                if self._order_status(reference)!='RECONCILE_REQUIRED':continue      # that buy has finished meanwhile
+                try:
+                    prior=self._read_observation(reference) or {}
+                    order=self.binance_client.get_order(symbol=symbol,client_order_id=reference)
+                    if cancel_working and order.get('status') not in TERMINAL:
+                        order=self._settle_working_order(symbol,order)
+                    if float(order.get('executedQty',0))==0 and order.get('status') in TERMINAL:
+                        self._set_order_status(reference,order['status']);continue
+                    bracket=prior.get('bracket')
+                    if not bracket:raise ValueError('Entry bracket unavailable')
+                    # Reconstructing inventory is read-only with respect to the
+                    # exchange. Protection placement needs an explicit repair call.
+                    summary=self._observation(reference,order,self._rules(symbol))
+                    net=summary['gross']-summary['base_fee'];cost=summary['quote']+summary['quote_fee']
+                    if net<=0:raise ValueError('No net inventory')
+                    if symbol in self.active_positions:
+                        pos=self.active_positions[symbol]
+                        if pos.get('entry_reference')!=reference:raise ValueError('Conflicting recovered entry')
+                        consumed=0.
+                        for ref in pos.get('exit_references',[]):
+                            prior_exit=(self._read_observation(ref) or {}).get('summary')
+                            if prior_exit is None:raise ValueError('Recovered close evidence incomplete')
+                            consumed+=prior_exit['gross']+prior_exit['base_fee']
+                        if consumed>net+1e-9:raise ValueError('Recovered inventory conflict')
+                        pos.update(quantity=max(0.,net-consumed),entry_price=cost/net,entry_cost_usd=cost,entry_quantity=net,
+                            entry_commissions=summary['fees'],commission_by_asset=summary['fees'],fee_valuation_complete=summary['valuation_complete'])
+                        self._save_position_db(pos)
+                        if order.get('status') in TERMINAL:self._set_order_status(reference,order['status'])
+                        self.halt_state.halt('Recovered cumulative entry requires protection review',self.name)
+                        continue
+                    pos=dict(symbol=symbol,side='BUY',quantity=net,entry_price=cost/net,entry_cost_usd=cost,entry_quantity=net,
+                        entry_reference=reference,exit_references=[],stop_price=bracket['stop'],target_price=bracket['target'],
+                        stop_order_id=None,created_at=time.time(),mode='TESTNET',commission_by_asset=summary['fees'],fee_valuation_complete=summary['valuation_complete'])
+                    self.active_positions[symbol]=pos;self._save_position_db(pos)
                     if order.get('status') in TERMINAL:self._set_order_status(reference,order['status'])
-                    self.halt_state.halt('Recovered cumulative entry requires protection review',self.name)
-                    continue
-                pos=dict(symbol=symbol,side='BUY',quantity=net,entry_price=cost/net,entry_cost_usd=cost,entry_quantity=net,
-                    entry_reference=reference,exit_references=[],stop_price=bracket['stop'],target_price=bracket['target'],
-                    stop_order_id=None,created_at=time.time(),mode='TESTNET',commission_by_asset=summary['fees'],fee_valuation_complete=summary['valuation_complete'])
-                self.active_positions[symbol]=pos;self._save_position_db(pos)
-                if order.get('status') in TERMINAL:self._set_order_status(reference,order['status'])
-                self.halt_state.halt('Recovered exchange inventory requires protection repair',self.name)
-            except Exception:self.halt_state.halt('Owned entry reconciliation incomplete',self.name)
+                    self.halt_state.halt('Recovered exchange inventory requires protection repair',self.name)
+                except Exception:self.halt_state.halt('Owned entry reconciliation incomplete',self.name)
 
     def settle_leftover_exits(self,pending):
         """Settle stop/close records that outlived their position; return the rows that still need reconciliation.

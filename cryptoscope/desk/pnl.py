@@ -358,6 +358,56 @@ def build_pnl(runtime_dir: Path, paper_bots: Optional[List[Dict[str, Any]]] = No
 TZ_OFFSETS = {"UTC": 0, "IST": 19800}
 
 
+def build_short(runtime_dir: Path, prices: Callable[[List[str]], Dict[str, float]], start_nav: float,
+                since: Optional[float] = None, rate: Optional[float] = None, now: Optional[float] = None,
+                tz: str = "IST") -> Dict[str, Any]:
+    """The account in a few numbers for the phone, the same as on the P&L page (without the grid and DCA bots, which the
+    phone neither starts nor stops), in rupees when `rate` is known, else in dollars:
+    closed  {mode: [P&L, trades, P&L today, trades today]}, by the buy that opened the trade
+    won     how many of the closed trades made money
+    open    what the open trades would add right now; None while a price is missing, never "nothing"
+    days    [P&L, trades] of the last seven days by closing time, today (`day`, counted from 1 January 1970) last
+    Books that exist but cannot be read raise sqlite3.Error: they are not empty books."""
+    now, runtime_dir, k = time.time() if now is None else now, Path(runtime_dir), rate or 1.0
+    today = int((now + TZ_OFFSETS[tz]) // DAY)
+    money = lambda usd: round(usd * k, 2)  # noqa: E731
+
+    def read(name: str, sql: str, *args) -> List[Any]:
+        conn = _ro(runtime_dir / name)
+        if conn is None:
+            return []
+        with closing(conn):
+            return conn.execute(sql, args).fetchall()
+
+    closed: Dict[str, List[float]] = {}
+    days, won = [[0.0, 0] for _ in range(7)], 0
+    # The journal has no mode for a closed trade. Its buy has: only the paper engine numbers its stops "paper_stop_...".
+    # The buy is the coin's last one up to the opening; both times are noted within a second of each other.
+    for at, usd, stop in read("trading_journal.db", """
+            SELECT c.timestamp, c.pnl_usd, (SELECT f.stop_order_id FROM fills f WHERE f.symbol = c.symbol AND upper(f.side) = 'BUY'
+                                            AND f.timestamp <= c.timestamp - c.duration_seconds + 5 ORDER BY f.timestamp DESC LIMIT 1)
+            FROM positions_closed c WHERE c.timestamp - c.duration_seconds >= ? ORDER BY c.timestamp""", since or 0.0):
+        ago = today - int((at + TZ_OFFSETS[tz]) // DAY)
+        book = closed.setdefault("PAPER" if str(stop or "").startswith("paper_stop_") else "TESTNET", [0.0, 0, 0.0, 0])
+        won += usd > 0
+        book[0] += usd
+        book[1] += 1
+        if ago == 0:
+            book[2] += usd
+            book[3] += 1
+        if 0 <= ago < 7:
+            days[6 - ago][0] += usd
+            days[6 - ago][1] += 1
+    held = read("orchestrator_execution.db", "SELECT symbol, quantity, entry_price FROM positions WHERE created_at >= ?", since or 0.0)
+    marks = prices([coin for coin, _, _ in held]) if held else {}
+    known = all(marks.get(coin) for coin, _, _ in held)
+    return {"cur": "INR" if rate else "USD", "start": money(start_nav),
+            "since": None if since is None else int((since + TZ_OFFSETS[tz]) // DAY), "day": today,
+            "closed": {mode: [money(b[0]), b[1], money(b[2]), b[3]] for mode, b in closed.items()}, "won": won,
+            "open": money(sum((marks[coin] - entry) * quantity for coin, quantity, entry in held)) if known else None,
+            "days": [[money(usd), n] for usd, n in days]}
+
+
 def build_daily(runtime_dir: Path, sign_ins: Optional[List[Dict[str, Any]]] = None, tz: str = "UTC",
                 since: Optional[float] = None, now: Optional[float] = None, days: int = 90) -> Dict[str, Any]:
     """One row per calendar day in `tz` (IST or UTC), newest first: the fleet's closed trades that day (realised P&L,

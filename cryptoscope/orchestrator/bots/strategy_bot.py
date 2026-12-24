@@ -48,16 +48,19 @@ class StrategyBot(BaseBot):
         spot_only: bool = True,
         repeat_window_sec: float = 900.0,
         profile: Optional[str] = None,
+        same_idea_sec: float = 0.0,
     ):
         super().__init__(name, bus)
         self.min_confidence = min_confidence
         self.cooldown_sec = cooldown_sec
         self.spot_only = spot_only
         self.repeat_window_sec = repeat_window_sec
+        self.same_idea_sec = same_idea_sec          # a strategy may propose the same coin again after this long
         import os
         # SCALP (default): take profit 0.5-1.0% sized to volatility; SWING: the original 2R bracket.
         self.profile = (profile or os.environ.get("ZILLERS_TRADE_PROFILE", "SCALP")).upper()
         self._last_proposal: Dict[str, tuple] = {}
+        self._last_idea: Dict[tuple, float] = {}
         self.suppressed_shorts = 0
         self.suppressed_repeats = 0
         # symbol -> reason a new long is pointless right now (coin already held, exit-only); set by the engine
@@ -157,6 +160,12 @@ class StrategyBot(BaseBot):
         if last and last[0] == key and now - last[1] < self.repeat_window_sec:
             self.suppressed_repeats += 1
             return
+        # A strategy repeats its idea as long as the trend lasts, and the price changes every round.
+        idea = (sig.strategy_id, sig.symbol, sig.direction)
+        if now - self._last_idea.get(idea, 0.0) < self.same_idea_sec:
+            self.suppressed_repeats += 1
+            return
+        self._last_idea[idea] = now
         self._last_proposal[sig.symbol] = (key, now)
 
         intent = TradeIntent(

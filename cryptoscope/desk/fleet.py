@@ -37,6 +37,7 @@ class FleetManager:
         self._proc: Optional[subprocess.Popen] = None
         self._meta: Dict[str, Any] = {}
         self._lock = threading.Lock()
+        self._sale = threading.Lock()                   # a second stop waits for the first one's sale
 
     def _child_env(self, mode: str) -> Dict[str, str]:
         env = {k: v for k, v in os.environ.items() if k not in _STRIP_KEYS}
@@ -99,11 +100,36 @@ class FleetManager:
         except Exception as exc:
             return {"ok": False, "error": type(exc).__name__}
 
-    def stop(self, timeout: float = 15.0, reason: str = "stopped from the dashboard") -> Dict[str, Any]:
+    def stop(self, timeout: float = 15.0, reason: str = "stopped from the dashboard", sell: bool = False) -> Dict[str, Any]:
+        """End the fleet program. With `sell`, the owner stopped it: it sells everything it holds first, which can take a
+        minute. Without, trades stay in the books (a rotation to other coins, a plain halt)."""
         with self._lock:
             proc = self._proc
         if not proc or proc.poll() is not None:
             return self.status()
+        if not sell:
+            return self._end(proc, timeout, reason)
+        with self._sale:
+            if proc.poll() is None:
+                from cryptoscope.desk.sell_out import sell_out
+                from cryptoscope.orchestrator.commands import CommandQueue
+                with self._lock:
+                    self._meta["selling"] = True
+                try:
+                    sold = sell_out(CommandQueue(self.root / "work" / "runtime" / "fleet_commands.db"),
+                                    lambda: proc.poll() is None, reason)
+                except Exception as exc:                # the fleet is stopped all the same
+                    sold = {"ok": False, "message": f"Nothing was sold ({type(exc).__name__})"}
+                with self._lock:
+                    if self._proc is proc:
+                        self._meta["sold"] = sold
+                if proc.poll() is None:
+                    self._end(proc, timeout, f"{reason} · {sold['message']}")
+                with self._lock:
+                    self._meta.pop("selling", None)
+        return self.status()
+
+    def _end(self, proc: subprocess.Popen, timeout: float, reason: str) -> Dict[str, Any]:
         try:
             if os.name == "nt":
                 # CTRL_BREAK reaches the new process group and lets asyncio unwind; hard kill only as fallback.
@@ -172,6 +198,8 @@ class FleetManager:
             proc, meta = self._proc, dict(self._meta)
         running = bool(proc and proc.poll() is None)
         out = {"running": running, "allowed_modes": sorted(ALLOWED_MODES), **meta}
+        if not running:
+            out.pop("selling", None)
         if proc and not running:
             out["exit_code"] = proc.returncode
         if running:

@@ -88,10 +88,13 @@ function renderFleet(f) {
   if (!f) return;
   $('fleet-pill').textContent = f.running ? `AUTOTRADER ${f.mode}` : 'AUTOTRADER OFF';
   $('fleet-pill').className = `fleet-pill ${f.running ? 'run' : ''}`;
-  $('fleet-state').innerHTML = f.running
+  const sold = f.sold ? ` · <span class="${f.sold.ok ? 'ok' : 'bad'}">${esc(f.sold.message)}</span>` : '';
+  $('fleet-state').innerHTML = f.selling
+    ? `<span class="warn">SELLING</span> everything it holds, then it stops`
+    : f.running
     ? `<span class="ok">RUNNING</span> ${esc(f.mode)} · ${esc(f.symbols.join(' '))} · pid ${f.pid} · up ${dur(f.uptime_s)}`
-    : (f.exit_code != null ? `<span class="warn">STOPPED</span> exit ${f.exit_code}` : 'not running');
-  $('fleet-start').disabled = f.running; $('fleet-stop').disabled = !f.running;
+    : (f.exit_code != null ? `<span class="warn">STOPPED</span> exit ${f.exit_code}${sold}` : 'not running');
+  $('fleet-start').disabled = f.running; $('fleet-stop').disabled = !f.running || !!f.selling;
   const box = $('fleet-log'), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 10;
   box.textContent = (f.log_tail || []).join('\n') || 'No fleet output yet.';
   if (atEnd) box.scrollTop = box.scrollHeight;
@@ -179,6 +182,8 @@ $('kill').addEventListener('click', masterKill);
 
 $('fleet-stop').addEventListener('click', async () => {
   $('fleet-err').textContent = '';
+  if (!confirm('Stop the fleet?\n\nIt first sells everything it holds for USDT at the current price, also at a loss. That can take a minute.\n\n' +
+    'A PAPER fleet cannot sell TESTNET trades: those keep their stop-loss at the exchange. The autopilot is turned off too.')) return;
   try { renderFleet(await post('/api/fleet/stop')); } catch (err) { $('fleet-err').textContent = err.message; }
 });
 
@@ -208,11 +213,31 @@ async function loadProtections() {
   } catch {}
 }
 loadProtections(); setInterval(loadProtections, 15000);
+
+async function loadSpeed() {
+  try {
+    const s = await (await fetch('/api/system/speed')).json();
+    const secs = v => v == null ? '—' : v < 1 ? v.toFixed(2) + ' s' : v.toFixed(1) + ' s';
+    const p = s.prices, x = s.exits, off = '<span class="muted">fleet off</span>';
+    const row = (step, typical, slow, basis, cls) => `<tr><td>${step}</td><td class="num ${cls || ''}">${typical}</td><td class="num">${slow}</td><td class="muted">${basis}</td></tr>`;
+    $('speed-rows').innerHTML = '<tr><th>STEP</th><th class="num">TYPICAL</th><th class="num">9 OF 10 WITHIN</th><th>MEASURED</th></tr>' +
+      row('Oldest price of any coin', p ? secs(p.oldest_s) : off, '', p ? `now, ${p.coins} coins${p.without ? `, ${p.without} without a current price` : ''}` : '',
+        p && (p.oldest_s == null || p.oldest_s > 30 || p.without) ? 'warn' : '') +
+      row('Open trades checked against stop, target and time limit', x ? `every ${x.every_s} s` : off, '',
+        x ? (x.open ? `${x.open} open, last check ${x.last_s == null ? 'not yet' : secs(x.last_s) + ' ago'}` : 'no open trades') : '',
+        x && x.open && (x.last_s == null || x.last_s > 15) ? 'warn' : '') +
+      row('Trade idea to AI answer', secs(s.ai.typical_s), secs(s.ai.slow_s), `${s.ai.n} ideas, last ${s.hours} h`) +
+      row('AI answer to order', secs(s.order.typical_s), secs(s.order.slow_s), `${s.order.n} buys, last ${s.hours} h`);
+    $('speed-state').textContent = s.price_moved_skips ? `${s.price_moved_skips} buys skipped, price moved away` : '';
+    $('speed-note').textContent = 'Right before a buy the price is checked once more. The buy is skipped if the price has moved more than 30% of the stop distance since the idea. On PAPER an order may wait up to 60 s for a better price.';
+  } catch {}
+}
+loadSpeed(); setInterval(loadSpeed, 5000);
 loadTelegram();
 
 // ---- START ALL: self-test every model, then launch the bots ---------------------------
 const SA_ICON = {ok: '✓', warn: '!', fail: '✕', skipped: '–', pending: '·', running: '◌'};
-let saTimer = null;
+let saTimer = null, saRunning = false;
 function renderStartup(s) {
   const steps = s.steps || [];
   const groups = [...new Set(steps.map(x => x.group))];
@@ -235,7 +260,9 @@ async function pollStartup() {
     const s = await (await fetch('/api/system/startup')).json();
     renderStartup(s);
     clearTimeout(saTimer);
-    if (s.running) saTimer = setTimeout(pollStartup, 2000); else tick();
+    if (saRunning && !s.running) tick();
+    saRunning = !!s.running;
+    saTimer = setTimeout(pollStartup, s.running ? 2000 : 6000);     // the phone can start it too
   } catch { saTimer = setTimeout(pollStartup, 5000); }
 }
 $('sa-start').addEventListener('click', async () => {

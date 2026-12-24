@@ -4,7 +4,8 @@ The dashboard (after admin session + CSRF + password re-entry) writes a command 
 CommandBot polls, executes it and writes the result back. The table doubles as an audit log of every
 manual intervention: who, what, when, outcome.
 
-Kinds: MANUAL_BUY, CLOSE, MODIFY, PAUSE, RESUME, ADD_SYMBOLS, REMOVE_SYMBOLS, TV_SIGNAL (TradingView alert).
+Kinds: MANUAL_BUY, CLOSE, MODIFY, PAUSE, RESUME, ADD_SYMBOLS, REMOVE_SYMBOLS, TV_SIGNAL (TradingView alert),
+SELL_ALL (desk/sell_out.py, before the fleet is stopped).
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-KINDS = {"MANUAL_BUY", "CLOSE", "MODIFY", "PAUSE", "RESUME", "ADD_SYMBOLS", "REMOVE_SYMBOLS", "TV_SIGNAL"}
+KINDS = {"MANUAL_BUY", "CLOSE", "MODIFY", "PAUSE", "RESUME", "ADD_SYMBOLS", "REMOVE_SYMBOLS", "TV_SIGNAL", "SELL_ALL"}
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "work" / "runtime" / "fleet_commands.db"
 
 
@@ -61,6 +62,12 @@ class CommandQueue:
             cur = c.execute("UPDATE commands SET status='RUNNING' WHERE id=? AND status='PENDING'", (cid,))
             c.commit()
             return cur.rowcount == 1
+
+    def progress(self, cid: int, text: str) -> None:
+        """How far a running command is."""
+        with closing(self._conn()) as c:
+            c.execute("UPDATE commands SET result=? WHERE id=? AND status='RUNNING'", (text[:500], cid))
+            c.commit()
 
     def mark(self, cid: int, status: str, result: str) -> None:
         with closing(self._conn()) as c:

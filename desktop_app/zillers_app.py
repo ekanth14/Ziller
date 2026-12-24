@@ -223,7 +223,7 @@ def main() -> int:
     watcher = Watcher(window, root)
 
     def on_closing():
-        choice = _message("Stop ZILLERS?\n\nYes: stop the dashboard and the trading fleet.\n"
+        choice = _message("Stop ZILLERS?\n\nYes: sell everything the fleet holds, then stop it and the dashboard.\n"
                           "No: close this window and keep ZILLERS running in the background.\n"
                           "Cancel: keep this window open.", MB_YESNOCANCEL | MB_ICONQUESTION)
         if choice == IDYES:

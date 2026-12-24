@@ -63,6 +63,13 @@
     <div id="sa-checks" class="checks"></div>
     <p class="note">Order: safety &rarr; market data &rarr; decision models &rarr; every local LLM (a short test each, ~30&ndash;100 s per 12B model on this CPU) &rarr; one full fleet debate &rarr; launch paper bots and the autopilot (scanner &rarr; fleet on eligible coins). Critical checks (kill switch, risk governor, market data, Ollama, debate model) must pass before any bot is launched. Admin sign-in required. LIVE trading is never started here.</p>
   </section>
+  <section class="panel full" id="phone">
+    <div class="ph"><span><i class="dot"></i> <b>PHONE</b> <em>start, stop and sign in with your fingerprint</em></span><span id="phone-state" class="muted"></span></div>
+    <div class="fleet-form"><button id="phone-pair" class="btn primary" disabled>PAIR PHONE</button><button id="phone-remove" class="btn danger" hidden>REMOVE PHONE</button>
+      <span id="phone-link" class="note warn" hidden>The program that waits for your phone is not running. Start it once in PowerShell: <code>powershell -ExecutionPolicy Bypass -File scripts\schedule_phone_link.ps1</code></span></div>
+    <p class="note">The app is <code>dist\ZILLERS-phone.apk</code> (Android 13 or newer): copy it to the phone and open it. The phone can start PAPER or TESTNET, stop trading and sign you in on this PC. It can't use LIVE, resume after a halt or change settings. If you lose it, remove it here: that blocks it at once.</p>
+  </section>
+
   <section class="panel"><div class="ph"><span><i class="dot"></i> <b>DEVICE</b></span><span id="host" class="muted"></span></div><div id="device" class="kv"></div></section>
   <section class="panel"><div class="ph"><span><i class="dot"></i> <b>CPU</b></span><span id="cpu-meta" class="muted"></span></div><div id="cpu"></div><div id="cores" class="cores"></div></section>
   <section class="panel"><div class="ph"><span><i class="dot"></i> <b>MEMORY · DISK · POWER</b></span></div><div id="mem"></div></section>
@@ -72,6 +79,12 @@
 
   <section class="panel wide"><div class="ph"><span><i class="dot"></i> <b>MARKET DATA DELAY</b> <em>live feeds in this server</em></span></div><div class="tbl-wrap"><table id="feeds" class="tbl"></table></div><div class="tbl-wrap"><table id="ticks" class="tbl" style="margin-top:8px"></table></div></section>
   <section class="panel"><div class="ph"><span><i class="dot"></i> <b>AI SYSTEMS</b></span></div><div id="ai" class="kv"></div><p class="note">The desk runs SMC + Laya, the hedge-fund committee and THX-02 on every refresh; Ollama is used as an explainer only.</p></section>
+
+  <section class="panel full" id="speed">
+    <div class="ph"><span><i class="dot"></i> <b>SPEED</b> <em>how old the prices are · how long a buy and a sale take</em></span><span id="speed-state" class="muted"></span></div>
+    <div class="tbl-wrap"><table id="speed-rows" class="tbl"></table></div>
+    <p class="note" id="speed-note"></p>
+  </section>
 
   <section class="panel full" id="llm-router">
     <div class="ph"><span><i class="dot"></i> <b>LLM ROUTER</b> <em>cloud providers + local Ollama · budgets per UTC day · keys in .env (presence only)</em></span><span id="llm-routes" class="muted"></span></div>
@@ -98,7 +111,7 @@
       <input id="fleet-symbols" value="" placeholder="blank = scanner top picks" aria-label="Symbols" spellcheck="false">
       <button id="fleet-start" class="btn primary">START</button><button id="fleet-stop" class="btn danger">STOP</button>
     </div>
-    <p class="note">Admin sign-in required. LIVE trading cannot be started here: it stays behind the five-gate governor. Start is refused while the emergency halt is engaged. Keys are read from <code>.env</code> by the fleet process and never sent to the browser.</p>
+    <p class="note">Admin sign-in required. STOP sells everything the fleet holds for USDT, then ends it. LIVE trading cannot be started here: it stays behind the five-gate governor. Start is refused while the emergency halt is engaged. Keys are read from <code>.env</code> by the fleet process and never sent to the browser.</p>
     <p id="fleet-err" class="err"></p>
     <div id="fleet-log" class="log"></div>
   </section>
@@ -114,6 +127,25 @@
     <div class="row"><button type="button" class="btn" id="login-cancel">Cancel</button><button class="btn primary">Sign in</button></div>
   </form>
 </dialog>
+<dialog id="pair-dlg">
+  <form method="dialog" id="pair-form">
+    <h3>Pair your phone</h3>
+    <div id="pair-ask"><label>Your ZILLERS password <input type="password" id="pair-password" autocomplete="current-password"></label></div>
+    <div id="pair-code" class="phone-wait" hidden><img id="pair-qr" alt="Pairing code" width="264" height="264"><p>Open ZILLERS on your phone and scan this code.</p><p id="pair-left" class="note"></p></div>
+    <div id="pair-check" class="phone-wait" hidden><p>Does <b id="pair-name"></b> show this number?</p><output id="pair-number"></output><p>If not, press Cancel.</p></div>
+    <p id="pair-err" class="err"></p>
+    <div class="row"><button type="button" class="btn" id="pair-cancel">Cancel</button><button class="btn primary" id="pair-ok">Show code</button></div>
+  </form>
+</dialog>
+<dialog id="unpair-dlg">
+  <form method="dialog" id="unpair-form">
+    <h3>Remove the phone</h3>
+    <p class="note">It can no longer start, stop or sign in. You can pair it again later.</p>
+    <label>Your ZILLERS password <input type="password" id="unpair-password" autocomplete="current-password" required></label>
+    <p id="unpair-err" class="err"></p>
+    <div class="row"><button type="button" class="btn" id="unpair-cancel">Cancel</button><button class="btn danger">Remove phone</button></div>
+  </form>
+</dialog>
 <dialog id="resume-dlg">
   <form method="dialog" id="resume-form">
     <h3>Resume from emergency halt</h3>
@@ -125,5 +157,7 @@
 </dialog>
 <script src="/system.js"></script>
 <script src="/cmdbar.js"></script>
+<script src="/phone-signin.js"></script>
+<script src="/phone-pair.js"></script>
 </body>
 </html>

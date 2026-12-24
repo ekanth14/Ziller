@@ -102,7 +102,6 @@ def test_autopilot_starts_then_rotates_only_when_flat():
     scanner, fleet, holding = _scanner(), _Fleet(), {"n": 0}
     ap = Autopilot(scanner, fleet, lambda: holding["n"], period_seconds=3600)
     ap.start("PAPER", "admin")
-    ap.stop()
     assert fleet.calls[0][0] == "start" and ap.last["action"] == "started"
     fleet.symbols = ["OLDUSDT"]  # pretend the market moved on
     holding["n"] = 1
@@ -111,6 +110,7 @@ def test_autopilot_starts_then_rotates_only_when_flat():
     holding["n"] = 0
     ap._cycle("admin")
     assert ap.last["action"] == "rotated" and fleet.calls[-1][0] == "start"
+    ap.stop()
 
 
 def test_autopilot_does_nothing_when_no_pair_is_eligible():

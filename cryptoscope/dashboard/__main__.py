@@ -377,7 +377,18 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
         mode, kill_switch=kill_switch, risk_governor=RiskGovernor(), fleet=fleet, autopilot=autopilot, scanner=scanner,
         paper_bots=paper_bots, llm_panel=llm_panel, laya_evaluator=laya_evaluator,
         klines=lambda s, i, n: _klines(s, i, n), telegram_status=_telegram_status,
-        decision_sidecar=decision_sidecar, start_ollama=_start_ollama))
+        decision_sidecar=decision_sidecar, start_ollama=_start_ollama),
+        undo=lambda: (autopilot.stop(), fleet.stop(reason="start cancelled", sell=True)))
+
+    # The paired phone: start, stop and sign in (auth/phone.py checks every command, desk/phone_control.py carries it out)
+    from cryptoscope import phone_link
+    from cryptoscope.auth.phone import PhoneAuth, PhoneRefused
+    from cryptoscope.desk.phone_books import PhoneBooks
+    from cryptoscope.desk.phone_control import PhoneControl
+
+    phone = PhoneAuth(auth_store, Path(auth_store.db_path).parent / "phone_link.key")
+    phone_control = PhoneControl(phone, startup, autopilot, fleet, kill_switch,
+                                 PhoneBooks.of_account(ROOT / "work" / "runtime", live_prices, fx_service))
 
     def _feed_delays():
         out = {}
@@ -456,6 +467,84 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
         def json(self, status, body, download=None, cookies=None):
             safe_body = _sanitize_floats(body)
             self.send(status, json.dumps(safe_body, allow_nan=False).encode(), "application/json; charset=utf-8", download, cookies)
+
+        def _signed_in(self, user):
+            """Answer a successful sign-in: a new session, its cookie, and who it is."""
+            auth_store.record_login(user["id"])
+            raw_token, csrf_token = auth_store.create_session(user["id"])
+            secure_flag = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+            return self.json(200, {
+                "status": "ok",
+                "user": {
+                    "id": user["id"],
+                    "email": user["email"],
+                    "role": user["role"],
+                    "must_change_password": bool(user["must_change_password"]),
+                },
+                "csrf_token": csrf_token,
+            }, cookies=[f"session_token={raw_token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800{secure_flag}"])
+
+        def _phone_public(self, path, body, client_ip):
+            """Phone routes without a session: commands from the link program, and a browser that asks to be signed in."""
+            origin = self.headers.get("Origin")
+            if path in {"/api/phone/offer", "/api/phone/do"}:
+                foreign = origin is not None                      # no web page sends these, only scripts/phone_link.py
+            else:
+                foreign = origin is not None and urlsplit(origin).netloc != self.headers.get("Host")
+            if foreign:
+                return self.json(403, {"error": "Only this PC's own pages and programs may ask"})
+            if not rate_limiter.is_allowed(client_ip, path, limit=90 if path.endswith("/collect") else 30):
+                return self.json(429, {"error": "Too many requests. Wait a minute"})
+            try:
+                if path == "/api/phone/offer":
+                    return self.json(200, {"ok": True, **phone.offer(body.get("p"), body.get("s"))})
+                if path == "/api/phone/do":
+                    return self.json(200, {"ok": True, "why": phone_control.do(body.get("p"), body.get("s"))})
+            except PhoneRefused as why:
+                return self.json(403, {"error": str(why)})
+            if path == "/api/phone/signin":
+                try:
+                    return self.json(200, phone.ask_signin())
+                except PhoneRefused as why:
+                    return self.json(409, {"error": str(why)})
+            user_id = phone.collect_signin(body.get("ticket"))
+            if user_id is not None:
+                return self._signed_in(auth_store.get_user_by_id(user_id))
+            if phone.asked(body.get("ticket")):
+                return self.json(200, {"waiting": True})
+            return self.json(410, {"error": "The request has expired. Ask again"})
+
+        def _phone_admin(self, path, body, session, client_ip):
+            """Pairing and removing a phone: the admin, and the password for both."""
+            if session.get("role") != "admin":
+                return self.json(403, {"error": "Admin role required to pair or remove a phone"})
+            if path in {"/api/phone/pair", "/api/phone/remove"}:
+                if not rate_limiter.is_allowed(client_ip, path, limit=10):
+                    return self.json(429, {"error": "Too many tries. Wait a minute"})
+                admin = auth_store.get_user_by_id(session["user_id"])
+                if not admin or not verify_password(str(body.get("password", "")), admin["password_hash"]):
+                    return self.json(401, {"error": "Invalid administrator password"})
+            if path == "/api/phone/remove":
+                phone.remove()
+            elif path == "/api/phone/cancel":
+                phone.cancel_pairing()
+            elif path == "/api/phone/confirm":
+                try:
+                    return self.json(200, {"ok": True, "name": phone.confirm_pairing()["name"]})
+                except PhoneRefused as why:
+                    return self.json(409, {"error": str(why)})
+            else:
+                if not phone_link.running():
+                    return self.json(409, {"error": "The program that waits for your phone is not running. Start it once in PowerShell: "
+                                                    "powershell -ExecutionPolicy Bypass -File scripts\\schedule_phone_link.ps1"})
+                import segno
+                try:
+                    code = phone.begin_pairing(session["user_id"], os.environ.get("ZILLERS_PHONE_RELAY") or "https://ntfy.sh")
+                except PhoneRefused as why:
+                    return self.json(409, {"error": str(why)})
+                return self.json(200, {"qr": segno.make(code["uri"], error="m").svg_data_uri(scale=6, border=3, dark="#000", light="#fff"),
+                                       "expires_at": code["expires_at"]})
+            return self.json(200, {"ok": True})
 
         def _get_session(self):
             raw_cookies = self.headers.get("Cookie", "")
@@ -572,6 +661,8 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 "/controllers.js": ("controllers.js", "text/javascript"),
                 "/fund.js": ("fund.js", "text/javascript"),
                 "/cmdbar.js": ("cmdbar.js", "text/javascript"),
+                "/phone-signin.js": ("phone-signin.js", "text/javascript"),
+                "/phone-pair.js": ("phone-pair.js", "text/javascript"),
                 "/markets-terminal.js": ("markets-terminal.js", "text/javascript"),
                 "/pnl-risk.js": ("pnl-risk.js", "text/javascript"),
                 "/pnl": ("pnl.html", "text/html"),
@@ -646,6 +737,9 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
             if url.path == "/api/system/metrics":
                 return self.json(200, {**system_monitor.snapshot(), "fleet": fleet.status(),
                                        "ai": _ollama_status(), "llm_router": _llm_router_status()})
+            if url.path == "/api/system/speed":
+                from cryptoscope.desk.speed import speed_report
+                return self.json(200, speed_report(ROOT / "work" / "runtime" / "trading_journal.db", fleet.health(), time.time()))
             if url.path == "/api/fleet/status":
                 return self.json(200, fleet.status())
             if url.path == "/api/scanner":
@@ -1282,6 +1376,14 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 return self.json(200 if m.get("status") in {"OK", "STALE"} else 503, m)
             if url.path == "/api/system/startup":
                 return self.json(200, startup.status())
+            if url.path == "/api/phone/state":                    # read by scripts/phone_link.py, sent sealed to the phone
+                return self.json(200, phone_control.state())
+            if url.path == "/api/phone/status":
+                paired = phone.paired()
+                if not session or session.get("role") != "admin":
+                    return self.json(200, {"paired": bool(paired)})
+                return self.json(200, {"paired": {k: paired[k] for k in ("name", "created_at", "last_used_at")} if paired else None,
+                                       "pairing": phone.pairing(), "link": phone_link.running()})
             if url.path == "/api/models/sidecar":
                 from cryptoscope.agents.decision_models import enforce_enabled, min_probability
                 return self.json(200, {**decision_sidecar.status(), "enforced": enforce_enabled(),
@@ -1865,22 +1967,10 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                     logger.info("Automatically upgraded scrypt password hash to N=2^17 for user %s", email)
 
                 lockout_mgr.record_success(email)
-                auth_store.record_login(user["id"])
-                raw_token, csrf_token = auth_store.create_session(user["id"])
-                is_tls = self.headers.get("X-Forwarded-Proto") == "https"
-                secure_flag = "; Secure" if is_tls else ""
-                cookie_str = f"session_token={raw_token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800{secure_flag}"
+                return self._signed_in(user)
 
-                return self.json(200, {
-                    "status": "ok",
-                    "user": {
-                        "id": user["id"],
-                        "email": user["email"],
-                        "role": user["role"],
-                        "must_change_password": bool(user["must_change_password"]),
-                    },
-                    "csrf_token": csrf_token,
-                }, cookies=[cookie_str])
+            if url.path in {"/api/phone/offer", "/api/phone/do", "/api/phone/signin", "/api/phone/signin/collect"}:
+                return self._phone_public(url.path, body, client_ip)
 
             # 2. Signup
             if url.path == "/api/auth/signup":
@@ -2356,6 +2446,9 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
             if not csrf_token or csrf_token != session.get("csrf_token"):
                 return self.json(403, {"error": "Invalid or missing CSRF token"})
 
+            if url.path in {"/api/phone/pair", "/api/phone/confirm", "/api/phone/cancel", "/api/phone/remove"}:
+                return self._phone_admin(url.path, body, session, client_ip)
+
             # Re-authentication for sensitive actions
             if url.path == "/api/auth/reauth":
                 password = str(body.get("password", ""))
@@ -2682,7 +2775,8 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 if session.get("role") != "admin":
                     return self.json(403, {"error": "Admin role required to control the trading fleet"})
                 if url.path == "/api/fleet/stop":
-                    return self.json(200, fleet.stop())
+                    autopilot.stop()                    # or it would start a new fleet at its next scan
+                    return self.json(200, fleet.stop(sell=True))
                 if kill_switch.halted:
                     return self.json(409, {"error": "Emergency halt is engaged; resume the governor before starting the fleet"})
                 try:
@@ -2702,7 +2796,7 @@ def handler_for(data, auth_store=None, rate_limiter=None, lockout_mgr=None, fx_s
                 result["background"] = {"fleet": {"was_running": fleet.status()["running"]},
                                         "llm": llm_panel.halt(), "ai_layer": "stopped"}
                 autopilot.stop()
-                fleet.stop(reason="master kill switch")
+                fleet.stop(reason="master kill switch", sell=action == "HALT_FLATTEN")
                 result["background"]["fleet"]["running"] = fleet.status()["running"]
                 # The THX-02 + Laya sidecar frees ~10 GB of RAM; stopping it in WSL can take seconds, so not inline.
                 threading.Thread(target=decision_sidecar.stop, daemon=True, name="sidecar-stop").start()

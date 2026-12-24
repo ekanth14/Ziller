@@ -3,6 +3,7 @@
 import asyncio
 import os
 import logging
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -21,6 +22,8 @@ from cryptoscope.orchestrator.bots import (
     LabSignalBot,
 )
 from cryptoscope.orchestrator.bots.command_bot import CommandBot
+from cryptoscope.orchestrator.events import MarketUpdate
+from cryptoscope.market_data.live_prices import LivePrices
 from cryptoscope.telegram.gateway import TelegramGateway
 from cryptoscope.execution.protections import ProtectionManager
 from cryptoscope.security.config import validate_startup
@@ -30,6 +33,9 @@ logger = logging.getLogger("cryptoscope.orchestrator.engine")
 
 class OrchestratorEngine:
     """Institutional coordinator orchestrating the 10 micro-bots over the EventBus."""
+
+    EXIT_CHECK_S = 3.0          # how often the price of every held coin is checked against its stop, target and time limit
+    SAME_IDEA_S = 120.0         # a strategy may propose the same coin again after this long
 
     def __init__(
         self,
@@ -48,13 +54,16 @@ class OrchestratorEngine:
         self.supervisor = SupervisorBot(self.bus)
 
         # Micro-bots
-        # Live Binance candles every 15 s (closed 15m bars for signals, the last closed minute's price for exits)
-        self.data_bot = DataBot(self.bus, symbols=self.symbols, poll_interval=15.0, live=True)
+        # Every 15 s: closed 15m bars for signals, and the current price of all coins from one request
+        self.live_prices = LivePrices()
+        self.data_bot = DataBot(self.bus, symbols=self.symbols, poll_interval=15.0, live=True, live_prices=self.live_prices)
         self.analyst_bot = AnalystBot(self.bus)
         self.quant_bot = QuantBot(self.bus)
         # Strategies promoted by the Strategy Lab gate (per symbol + interval) become live signals here.
         self.lab_signal_bot = LabSignalBot(self.bus, interval=self.data_bot.interval)
-        self.strategy_bot = StrategyBot(self.bus)
+        # The same idea comes back when its price changed. That was about every two minutes while prices were that old; with
+        # current prices it would be every round, and one rising coin would keep the AI busy.
+        self.strategy_bot = StrategyBot(self.bus, same_idea_sec=self.SAME_IDEA_S)
         self.debate_bot = DebateBot(self.bus)
         self.risk_bot = RiskBot(
             self.bus,
@@ -120,6 +129,7 @@ class OrchestratorEngine:
             db_path=str(self.work_dir / "orchestrator_execution.db"),
             fill_realism=True,     # bid/ask fills, gap-aware stops, spread guard (QuantConnect LEAN fill models)
         )
+        self.execution_bot.live_prices = self.live_prices       # the last look at the price before a buy
         # same controllers as RiskBot: per-strategy scale-out switch set by the learning agent (learning/adapt.py)
         self.execution_bot.controllers = self.risk_bot.controllers
         # an approved order that still rests in the book keeps its place in RiskBot's limits
@@ -182,6 +192,7 @@ class OrchestratorEngine:
             self.notifier_bot.dispatch_callback = self.telegram.send_alert
 
         self._running = False
+        self._exit_watch: Optional[asyncio.Task] = None
 
     async def start(self) -> None:
         """Launch the entire autonomous fleet."""
@@ -202,6 +213,7 @@ class OrchestratorEngine:
         # bot again does nothing.)
         for bot in [self.journal_bot, self.notifier_bot, *self.supervisor.bots.values()]:
             await bot.start()
+        self._exit_watch = asyncio.create_task(self._watch_exits(), name="exit-watch")
 
         # Build telegram if token provided
         app = self.telegram.build_application()
@@ -219,6 +231,27 @@ class OrchestratorEngine:
         await self.notifier_bot.announce(
             f"🤖 <b>Autotrader fleet online</b>\nMode: <b>{self.mode}</b> · Symbols: {', '.join(self.symbols)}\n"
             "You will get a message for every fill, every closed position and every halt.")
+
+    async def _watch_exits(self) -> None:
+        while self._running:
+            began = time.monotonic()
+            try:
+                await self.check_exits()
+            except Exception as exc:                  # the 15 s round still checks the same exits
+                logger.warning("[OrchestratorEngine] Exit check failed: %s", exc)
+            await asyncio.sleep(max(0.05, self.EXIT_CHECK_S - (time.monotonic() - began)))
+
+    async def check_exits(self) -> None:
+        """Give the execution bot, and only that bot, the current price of every held coin. A stop, target or time limit
+        then waits neither for the 15 s round nor for an AI debate on that coin. Same selling rules, no work for the rest."""
+        held = list(self.execution_bot.active_positions)
+        if not held:
+            return
+        prices = await asyncio.to_thread(self.live_prices.refresh, held)
+        for sym, price in prices.items():
+            await self.execution_bot._safe_on_event(MarketUpdate(symbol=sym, price=price, source="exit_check"))
+        if len(prices) == len(held):
+            self.execution_bot.last_exit_check = time.time()
 
     def watch_held_positions(self) -> list:
         """Keep every coin this fleet holds on the data bot's list, so its stop, target and time limit are enforced.
@@ -253,6 +286,8 @@ class OrchestratorEngine:
             return
         logger.info("[OrchestratorEngine] Stopping autonomous fleet...")
         self._running = False
+        if self._exit_watch:
+            self._exit_watch.cancel()
 
         if self.telegram.app:
             try:
