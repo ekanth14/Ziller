@@ -17,8 +17,8 @@ sys.path.insert(0, str(ROOT))
 
 def open_zillers(root: Path = ROOT, run=subprocess.Popen) -> bool:
     """Open the app the way a double-click does: Windows owns it then, so it does not end with this program."""
-    app = root / "dist" / "ZILLERS.exe"
-    if not app.is_file():
+    app = next((p for p in (root / "dist" / "ZILLERS.exe", root / "ZILLERS.exe") if p.is_file()), None)   # built here, or downloaded
+    if app is None:
         return False
     run(["explorer.exe", str(app)])
     return True

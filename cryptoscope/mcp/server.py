@@ -23,7 +23,7 @@ import urllib.request
 from typing import Any, Callable, Dict, List, Optional, TextIO
 
 PROTOCOL = "2025-06-18"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 MAX_TEXT = 60_000
 INTERVALS = ["5m", "15m", "1h", "4h", "1d"]
 FORECAST_MODELS = ["amazon/chronos-bolt-small", "google/timesfm-2.5-200m-pytorch", "NeoQuasar/Kronos-small",

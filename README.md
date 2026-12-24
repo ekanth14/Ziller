@@ -48,29 +48,28 @@
 - **Stops when something is wrong.** A durable emergency halt stays on across restarts until the admin clears it.
 - **Starts from your phone.** An Android app starts and stops it from anywhere, shows your profit and loss, and signs you in on the PC with your fingerprint.
 
-### New in version 1.1.0
+### New in version 1.2.0
 
-- **Flow page.** Shows whether spot buyers or leverage move the price, open interest by exchange, and how each pattern did in the past.
-- **Funding across five exchanges.** Compares Binance, Bybit, OKX, Bitget and Hyperliquid after real order-book costs, with paper carry trades to try it.
-- **Correct funding rates.** Uses each contract's own interval. Before, every contract was read as 8-hourly, so the yearly rate of 4-hour contracts showed as half.
-- **Delisting check.** Stops the fleet from buying a coin Binance is about to remove from the spot market. Your own manual trades are not blocked.
-- **Liquidation map and order blocks.** Each is compared with chance on the coin you look at. In our tests neither predicted prices, so they are information only.
-- **Market profile.** Shows the prices where most trading took place.
-- **Large orders.** Watches the live book for a minute and reports which big orders traded and which were pulled away.
-- **AI check and loss review.** Compares the AI's win probabilities with real results, and lists the costliest losses with their cause.
-- **Trading loop monitor.** Warns when something delays the checks on stops.
-- **Four more read-only tools** for AI assistants: order flow, funding, price zones and the loss review.
+- **Phone app** for Android that starts and stops ZILLERS, shows your profit and loss and replaces typing the password. It comes with the release as `ZILLERS-phone.apk`. [See below](#phone-app)
+- **Stopping sells everything.** The fleet sells its open trades for USDT before it stops. [See below](#starting-and-stopping)
+- **Faster selling.** Open trades are checked against the current price every 3 seconds. Before, that price could be two minutes old.
+- **Last price check** that skips a buy when the price moved away while the AI was thinking, and a **Speed panel** on the System page.
+- **More coins.** Up to 100 instead of 25, with BTC, ETH and SOL, and more meme coins.
+- **Stricter risk rules.** The daily loss limit is based on the fund that is really traded, and three gaps in RiskBot are closed and machine-checked.
+- **Fewer false stops.** Timed sales no longer count as stop-losses, and a sale during the exchange check can no longer halt the TESTNET fleet.
 
 Install it from the [latest release](https://github.com/ekanth14/Ziller/releases/latest). The release notes say how to update and keep your records.
 
+### From version 1.1.0
+
+- **Flow page.** Shows whether spot buyers or leverage move the price, open interest by exchange, and how each pattern did in the past.
+- **Funding across five exchanges** after real order-book costs, with paper carry trades to try it.
+- **Delisting check.** Stops the fleet from buying a coin Binance is about to remove from the spot market.
+- **Liquidation map, order blocks, market profile and large orders**, as information only.
+- **AI check and loss review**, a trading loop monitor and four more read-only tools for AI assistants.
+
 ### Also new in December 2026
 
-- **Phone app** for Android that starts and stops ZILLERS, shows your profit and loss and replaces typing the password. [See below](#phone-app)
-- **Faster selling.** Open trades are checked against the current price every 3 seconds. Before, that price could be two minutes old.
-- **Stopping sells everything.** The fleet sells its open trades for USDT before it stops. [See below](#starting-and-stopping)
-- **Last price check** that skips a buy when the price moved away while the AI was thinking.
-- **No more halts from its own sales.** Selling a coin during the exchange check of every minute could stop the whole TESTNET fleet.
-- **Speed panel** on the System page: how old the prices are, and how long the AI and the orders take.
 - **Installable packages**: a Windows app, an npm package and a Docker image.
 - **Desktop app** that opens ZILLERS in its own window and restarts the dashboard after a crash.
 - **Learning agent** that learns from every decision, taken or blocked, and drops lessons that stop being true.
@@ -410,7 +409,7 @@ You need Python 3.11 or 3.12, and [Ollama](https://ollama.com) for the AI debate
 | Install | How |
 | :--- | :--- |
 | **Windows app** | Download the zip from the [latest release](https://github.com/ekanth14/Ziller/releases/latest), run `setup.bat`, then open `ZILLERS.exe`. It is not code-signed, so Windows may warn about it or block it; `start-in-browser.bat` works without it |
-| **npm** (Windows, macOS, Linux) | `npm install -g https://github.com/ekanth14/Ziller/releases/download/v1.1.0/ekanth14-ziller-1.1.0.tgz`, then `zillers setup` and `zillers`. More in the [package notes](packaging/npm/README.md) |
+| **npm** (Windows, macOS, Linux) | `npm install -g https://github.com/ekanth14/Ziller/releases/download/v1.2.0/ekanth14-ziller-1.2.0.tgz`, then `zillers setup` and `zillers`. More in the [package notes](packaging/npm/README.md) |
 | **Docker** | `ghcr.io/ekanth14/ziller`, see [Docker](#docker) |
 | **From source** | The steps below |
 
@@ -458,7 +457,7 @@ An app for Android 13 or newer. Turn the steel wheel to **Paper** or **Testnet**
    powershell -ExecutionPolicy Bypass -File scripts\schedule_phone_link.ps1
    ```
 
-2. Build the app. This needs [Android Studio](https://developer.android.com/studio), or the Android SDK and Java 17. Copy `dist\ZILLERS-phone.apk` to the phone and open it there. Android asks you to allow it.
+2. Download `ZILLERS-phone.apk` from the [latest release](https://github.com/ekanth14/Ziller/releases/latest) on the phone and open it. Android asks you to allow it. You can also build it yourself, which needs [Android Studio](https://developer.android.com/studio), or the Android SDK and Java 17; the result is `dist\ZILLERS-phone.apk`. A copy you built cannot be updated with the downloaded one, or the other way round, without removing the app and pairing again.
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File phone_app\build.ps1

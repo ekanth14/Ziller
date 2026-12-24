@@ -492,3 +492,14 @@ def test_zillers_opens_like_a_double_click(tmp_path):
     (tmp_path / "dist" / "ZILLERS.exe").write_bytes(b"")
     assert open_zillers(tmp_path, ran.append) is True
     assert ran == [["explorer.exe", str(tmp_path / "dist" / "ZILLERS.exe")]]       # never as a child of this program
+
+
+def test_zillers_opens_from_the_folder_of_the_windows_download(tmp_path):
+    """The release zip has ZILLERS.exe at the top of the folder; only a build from source puts it in dist."""
+    from scripts.phone_link import open_zillers
+    ran = []
+    (tmp_path / "ZILLERS.exe").write_bytes(b"")
+    assert open_zillers(tmp_path, ran.append) is True and ran == [["explorer.exe", str(tmp_path / "ZILLERS.exe")]]
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "ZILLERS.exe").write_bytes(b"")
+    assert open_zillers(tmp_path, ran.append) is True and ran[-1] == ["explorer.exe", str(tmp_path / "dist" / "ZILLERS.exe")]
