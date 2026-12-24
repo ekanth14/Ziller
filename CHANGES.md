@@ -4,12 +4,17 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 128 · Fix 53 · Modification 16 · Deletion 23 · Docs 71 · Security 2 · Test 3
+Totals: Upgrade 128 · Fix 54 · Modification 16 · Deletion 23 · Docs 72 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
 ## 2026-12-24 (Thursday)
 
+- **12:41 IST** · **Fix** · fix(stop): an ended fleet counts as ended on Linux too (`c04be5c`, Ekanth B S)
+  - Files: +0 added · ~2 modified · −0 deleted
+  - Details: Until its parent collects it, Linux still lists an ended program, so Stop ZILLERS waited 90 s for a fleet that was gone. Also gives a timing test more slack: a slow GitHub Windows machine exceeded its 0.2 s.
+- **12:28 IST** · **Docs** · docs: update CHANGES.md (`248bade`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **12:28 IST** · **Modification** · chore(release): ZILLERS 1.2.0 with the phone app (`fd120ca`, Ekanth B S)
   - Files: +0 added · ~7 modified · −0 deleted
   - Details: Version 1.2.0 in the npm package and the MCP server, with release notes and a README section for what changed since 1.1.0. The phone link now also finds ZILLERS.exe at the top of the folder, where the Windows download has it. Before, the phone could not open ZILLERS from a downloaded copy.
