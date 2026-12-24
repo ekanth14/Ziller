@@ -4,12 +4,21 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 127 · Fix 53 · Modification 15 · Deletion 23 · Docs 69 · Security 2 · Test 3
+Totals: Upgrade 128 · Fix 53 · Modification 15 · Deletion 23 · Docs 70 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
+## 2026-12-24 (Thursday)
+
+- **12:11 IST** · **Upgrade** · feat: phone app, faster selling, and sell everything on stop (`2242439`, Ekanth B S)
+  - Files: +63 added · ~32 modified · −0 deleted
+  - Added: `cryptoscope/auth/phone.py`, `cryptoscope/dashboard/static/phone-pair.js`, `cryptoscope/dashboard/static/phone-signin.js`, `cryptoscope/desk/phone_books.py`, `cryptoscope/desk/phone_control.py`, `cryptoscope/desk/sell_out.py`, `cryptoscope/desk/speed.py`, `cryptoscope/market_data/live_prices.py` … and 55 more
+  - Details: Phone app (phone_app/, Android 13+): a wheel starts ZILLERS in PAPER or TESTNET and stops it, each time with the fingerprint. It replaces typing the admin password on the PC and shows profit and loss, also while ZILLERS is closed. Messages go encrypted through ntfy.sh; commands are signed by a key in the phone's security chip and checked by the dashboard. The phone cannot use LIVE, resume after a halt or change settings. Faster selling: every coin gets a fresh price each round, and open trades are checked every 3 seconds. A buy is skipped when the price has moved away while the AI was thinking
+
 ## 2026-12-23 (Wednesday)
 
+- **21:47 IST** · **Docs** · docs: update CHANGES.md (`b24c920`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **21:47 IST** · **Fix** · fix(scanner): leave out coins whose names the fleet cannot take (`df92e5d`, Ekanth B S)
   - Files: +0 added · ~5 modified · −0 deleted
   - Details: Binance lists two coins with Chinese names. The lower minimum volume let one into the coin list, and FleetManager refused the whole list, so START ALL failed with "Provide valid USDT symbols". The scanner now leaves such coins out and the Scanner page says why. The error names the coin if one still gets through. A test sends the scanner's list through the real FleetManager.
