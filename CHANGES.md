@@ -4,12 +4,20 @@ Every modification, upgrade, fix and deletion, newest first, with date and time 
 Generated from git history by `python scripts/update_changes.py`; regenerate after each commit.
 Deleted code remains recoverable from git with `git show <hash>^:<path>`.
 
-Totals: Upgrade 128 · Fix 54 · Modification 16 · Deletion 23 · Docs 72 · Security 2 · Test 3
+Totals: Upgrade 128 · Fix 55 · Modification 16 · Deletion 23 · Docs 73 · Security 2 · Test 3
 
 Types: **Upgrade** = new feature or capability · **Fix** = bug fix · **Modification** = change/refactor/chore · **Deletion** = code or files removed · **Docs** · **Security** · **Test**.
 
+## 2026-12-25 (Friday)
+
+- **08:21 IST** · **Fix** · fix(risk): a spent fund reads FULL, not BLOCKED, and high-priced coins can be bought (`649038a`, Ekanth B S)
+  - Files: +0 added · ~3 modified · −0 deleted
+  - Details: With the whole fund in trades RiskBot writes both "the fund is spent" and "the order is below the exchange minimum", and the Live page and the entry watchdog took the second one, so every coin read BLOCKED. A size cut to nothing by a full book or a pause takes that label. A used-up strategy budget or open-risk allowance now names itself. A fund under the smallest order with nothing in trades is FUND_TOO_SMALL and stays BLOCKED. The per-coin cap compared dollars with 0.1% of the coin price, so with a $66 fund BTC could never be bought. It now refuses only when no room is left.
+
 ## 2026-12-24 (Thursday)
 
+- **12:41 IST** · **Docs** · docs: update CHANGES.md (`6a67298`, Ekanth B S)
+  - Files: +0 added · ~1 modified · −0 deleted
 - **12:41 IST** · **Fix** · fix(stop): an ended fleet counts as ended on Linux too (`c04be5c`, Ekanth B S)
   - Files: +0 added · ~2 modified · −0 deleted
   - Details: Until its parent collects it, Linux still lists an ended program, so Stop ZILLERS waited 90 s for a fleet that was gone. Also gives a timing test more slack: a slow GitHub Windows machine exceeded its 0.2 s.
