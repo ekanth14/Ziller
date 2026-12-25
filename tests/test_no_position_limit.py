@@ -10,6 +10,7 @@ import pytest
 
 from cryptoscope.desk import meme_coins as mc
 from cryptoscope.execution import entry_watchdog, paper_capital as pc
+from cryptoscope.execution.controllers import Controllers
 from cryptoscope.execution.fund_profile import FundGate, apply_start
 from cryptoscope.orchestrator.bots.risk_bot import NO_LIMIT, RiskBot
 from cryptoscope.orchestrator.event_bus import EventBus
@@ -132,6 +133,74 @@ def test_an_unknown_amount_in_use_blocks_a_buy():
 
 def test_a_spent_fund_reads_as_full_and_not_as_a_fault():
     assert entry_watchdog.classify("FUND_SPENT: $64.00 of the $65.00 fund is in use")["kind"] == "full"
+
+
+# ------------------------------------------------------------------ no false BLOCKED
+# 25 Dec 2026: every coin read BLOCKED while the whole fund sat in 7 trades. The fleet writes "the fund is spent"
+# together with "the order is below the exchange minimum", and the label took the second one. The tests above passed
+# because they only ever gave classify() the first one, so these ask the real RiskBot.
+def _label(bot, intent=None):
+    d = _decide(bot, intent or _intent())
+    assert d.decision == "VETOED"
+    return entry_watchdog.classify(d.veto_reasons), d.veto_reasons
+
+
+def _with_budget(bot, tmp_path, budget_pct=1.0):
+    bot.controllers = Controllers(tmp_path / "ctl.json")
+    bot.controllers.update("s", {"budget_pct": budget_pct})
+    for sym in bot.open_positions:
+        bot.position_strategy[sym] = "s"
+    return bot
+
+
+def test_a_spent_fund_is_full_although_the_order_is_also_below_the_minimum(tmp_path):
+    bot = _with_budget(_bot(held=1, usd=64.98), tmp_path)       # $0.02 left, as on the 25 Dec fleet
+    bot.lift_position_limit()
+    label, why = _label(bot)
+    assert _has(why, "FUND_SPENT") and _has(why, "BELOW_MIN_ORDER")
+    assert (label["kind"], label["code"]) == ("full", "FUND_SPENT")
+
+
+def test_a_used_strategy_budget_is_full_too(tmp_path):
+    bot = _with_budget(_bot(held=1, usd=32.48), tmp_path, budget_pct=0.5)       # the fund has money, the budget not
+    label, why = _label(bot)
+    assert not _has(why, "FUND_SPENT")
+    assert (label["kind"], label["code"]) == ("full", "CONTROLLER_BUDGET")
+
+
+def test_a_used_up_open_risk_allowance_is_full_too():
+    bot = _bot(held=1, usd=12.999)                               # stop 10 % away: $1.2999 of the $1.30 allowance
+    bot.open_positions["C0USDT"]["stop"] = 90.0
+    label, _ = _label(bot)
+    assert (label["kind"], label["code"]) == ("full", "OPEN_RISK_CAP")
+
+
+def test_a_fund_too_small_for_any_order_stays_blocked(tmp_path):
+    label, why = _label(_with_budget(_bot(nav=4.0), tmp_path))
+    assert (label["kind"], label["code"]) == ("blocked", "FUND_TOO_SMALL"), why
+
+
+@pytest.mark.parametrize("reasons, kind", [
+    ("MAX_DRAWDOWN: 19%; BELOW_MIN_ORDER: $0.00 is below", "paused"),
+    ("MAX_POSITIONS: 3; INVALID_SIZE: No positive size within limits.", "full"),
+    ("CONTROLLER_OFF: off; FUND_SPENT: $1; BELOW_MIN_ORDER: $0.00", "blocked"),
+    ("Debate layer verdict is REJECT; BELOW_MIN_ORDER: $2.75", "blocked"),
+])
+def test_a_size_cut_to_nothing_takes_the_label_of_what_cut_it(reasons, kind):
+    assert entry_watchdog.classify(reasons)["kind"] == kind
+
+
+def test_a_coin_with_a_high_price_can_still_be_bought():
+    """The per-coin cap compared dollars with 0.1 % of the price, so with $66 no coin above $11,000 could be bought."""
+    btc = TradeIntent(strategy_id="s", symbol="BTCUSDT", direction="BUY", entry_price=100_000.0, stop_loss=99_000.0,
+                      take_profit=103_000.0)
+    d = _decide(_bot(), btc)
+    assert d.decision == "APPROVED" and d.position_size_usd == pytest.approx(11.05, abs=0.01), d.veto_reasons
+
+
+def test_a_coin_at_its_cap_is_still_refused():
+    bot = _bot(held=1, usd=12.0)                                  # the cap is 17 % of $65 = $11.05
+    assert _has(_decide(bot, _intent("C0USDT")).veto_reasons, "EXPOSURE_CAP")
 
 
 # ------------------------------------------------------------------ the saved switch

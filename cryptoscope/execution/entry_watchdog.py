@@ -38,8 +38,9 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Union
 logger = logging.getLogger(__name__)
 
 KINDS = ("blocked", "paused", "full", "skipped")          # most serious first
+SIZE_RESULTS = ("BELOW_MIN_ORDER", "INVALID_SIZE")   # sizing that can never clear the exchange minimum is a block too
 BLOCKED = ("CONTROLLER_OFF", "EMERGENCY_HALT", "CONTROLLER_SYMBOLS", "KILL_SWITCH", "TRADING_HALTED",
-           "BELOW_MIN_ORDER", "INVALID_SIZE")      # sizing that can never clear the exchange minimum is a block too
+           "FUND_TOO_SMALL") + SIZE_RESULTS
 PAUSED = ("DAILY_LOSS_LIMIT", "MAX_DRAWDOWN", "PROTECTION_", "LOSS_COOLDOWN", "MAX_DAILY_TRADES")
 FULL = ("CONTROLLER_MAX_POSITIONS", "MAX_POSITIONS", "MAX_OPEN_POSITIONS", "FUND_MAX_POSITIONS", "FUND_SPENT", "OPEN_RISK_CAP",
         "EXPOSURE_CAP", "CORRELATION_CAP", "CONTROLLER_BUDGET", "ALREADY_IN_POSITION")
@@ -75,12 +76,16 @@ def _parts(reasons: Union[str, Iterable[str], None]) -> List[str]:
 
 
 def classify(reasons: Union[str, Iterable[str], None]) -> Optional[Dict[str, str]]:
-    """The most serious reason of one veto: {kind, label, code, text}; None when there is no reason."""
+    """The most serious reason of one veto: {kind, label, code, text}; None when there is no reason.
+
+    A cap that is used up cuts the order to nothing, so RiskBot also writes that it is below the exchange minimum. That
+    second reason is only the result: the veto takes the label of the full book or the pause that caused it."""
     best = None
-    for part in _parts(reasons):
-        code = code_of(part)
-        if not code or not code[0].isupper():
-            continue                                     # a fragment of a longer message ("one position per coin.")
+    # fragments of a longer message ("one position per coin.") start in lower case and are not reasons
+    found = [(code, part) for code, part in ((code_of(p), p) for p in _parts(reasons)) if code[:1].isupper()]
+    if any(kind_of(code) in ("full", "paused") for code, _ in found):
+        found = [(code, part) for code, part in found if code not in SIZE_RESULTS]
+    for code, part in found:
         k = kind_of(code)
         if best is None or KINDS.index(k) < KINDS.index(best["kind"]):
             best = {"kind": k, "label": LABEL[k], "code": code, "text": part[:200]}

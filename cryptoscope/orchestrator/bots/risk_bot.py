@@ -356,6 +356,9 @@ class RiskBot(BaseBot):
         fund has no money for. Operator orders too: it is the same money."""
         left = self._money_left(taken)
         if intent.direction == "BUY" and not left >= _min_order_floor():          # an unknown (NaN) amount blocks
+            if not taken and math.isfinite(left):          # nothing to wait for: no sale will ever free enough money
+                return (f"FUND_TOO_SMALL: the ${self.current_nav:.2f} fund is under the smallest order "
+                        f"(${_min_order_floor():.2f})")
             return (f"FUND_SPENT: ${self.current_nav - left:.2f} of the ${self.current_nav:.2f} fund is in trades and waiting "
                     f"orders; the rest is too little for an order")
         return None
@@ -623,7 +626,7 @@ class RiskBot(BaseBot):
         if existing_exposure + approved_usd > max_coin_usd:
             # Scale down if possible, or veto if already at cap
             remaining_room = max(0.0, max_coin_usd - existing_exposure)
-            if remaining_room < (entry * 0.001):
+            if not remaining_room > 0:       # dollars: what is too little for an order is BELOW_MIN_ORDER's job
                 veto_reasons.append(
                     f"EXPOSURE_CAP: Symbol {intent.symbol} exposure (${existing_exposure:.2f}) at maximum (${max_coin_usd:.2f})"
                 )
@@ -666,6 +669,10 @@ class RiskBot(BaseBot):
                                               self.current_nav, by_strategy)
             if why:
                 veto_reasons.append(why)
+            elif (cap < min(approved_usd, _min_order()) and by_strategy.get(str(intent.strategy_id or "unknown"))
+                  and self._money_left(taken) >= _min_order_floor()):     # else FUND_SPENT says it below
+                veto_reasons.append(f"CONTROLLER_BUDGET: {intent.strategy_id} has used its budget; ${cap:.2f} left "
+                                    f"is too little for an order")
             approved_usd = min(approved_usd, cap) if not why else approved_usd
 
         # Fund-size profile: the same trade is fitted to how much money the fleet trades (fewer, larger positions for a
@@ -704,6 +711,9 @@ class RiskBot(BaseBot):
                                     f"(cap {self.max_open_risk_pct:.1%} of NAV, ZILLERS_MAX_OPEN_RISK_PCT)")
             elif approved_usd * stop_distance_pct > room and stop_distance_pct > 0:
                 approved_usd = room / stop_distance_pct
+                if approved_usd < _min_order() and any(s != intent.symbol for s in taken):
+                    veto_reasons.append(f"OPEN_RISK_CAP: open positions already risk ${open_risk:.2f} to their stops; "
+                                        f"the rest is too little for an order")
         # Risk-only scaling AFTER every cap: toxic order flow (bar VPIN) or a high-volatility regime shrink
         # the final trade. Clamped to [0, 1], so it can never enlarge a position.
         from cryptoscope.quant.flow_risk import size_multiplier
